@@ -1,5 +1,11 @@
 # Candor — High-Assurance Whistleblowing & Secure Case-Management Platform (Specification Set)
 
+<!-- CDL branding -->
+<p><a href="https://djshellshoxxx.github.io/circuitdriftlabs/"><img src="branding/cdl-mark.svg" width="40" height="40" alt="Circuit Drift Labs"></a></p>
+
+**[Circuit Drift Labs](https://djshellshoxxx.github.io/circuitdriftlabs/)** · [All projects](https://djshellshoxxx.github.io/circuitdriftlabs/#projects) · [Branding guide](CDL-BRANDING.md)
+<!-- /CDL branding -->
+
 Candor (working name) is a specification for an anonymous reporting, source-communication and case-management platform with two editions:
 
 - **Community Edition** — free, AGPL-3.0-or-later, self-hostable, with the **same** anonymity, cryptographic and security protections as the commercial edition.
