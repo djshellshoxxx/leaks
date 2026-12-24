@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Finding-to-regression-test report tests."""
+import json
+import unittest
+
+from context import ROOT, fixture, quietly, tree
+import audit_findings
+import regression_map
+
+A = "AUD-RM9-ZZZ-"
+FILES = {
+    "process/audits/AUDIT-SEED.md": fixture("AUDIT-SEED.md"),
+    "crates/x/tests/a.rs": "#[test]\nfn something() { /* AUD-RM9-ZZZ-01 */ }\n",
+    "crates/x/src/lib.rs": "// AUD-RM9-ZZZ-02 in product code is not a test\n"
+                           "pub fn serve_connection() {}\n#[cfg(test)]\nmod checks;\n",
+    "crates/x/src/checks.rs": "#[test]\nfn refused_write_is_dropped() {}\n",
+    "scripts/check-thing.sh": "# guards ZZZ-04\n",
+}
+
+
+def states(files):
+    with tree(files) as root:
+        return {f["id"].removeprefix(A): f for f in regression_map.report(root)["findings"]}
+
+
+class Parsing(unittest.TestCase):
+    def test_states(self):
+        findings, foreign = audit_findings.parse_report("AUDIT-SEED.md", fixture("AUDIT-SEED.md"))
+        self.assertEqual({i.removeprefix(A): f.state for i, f in findings.items()},
+                         {"01": "closed", "02": "closed", "03": "closed", "04": "closed", "05": "none",
+                          "06": "accepted", "07": "accepted"})
+        self.assertEqual(foreign, [])
+
+    def test_classify(self):
+        for status, state in (("", "none"), ("**Fixed** (x)", "closed"), ("(a) Fixed", "closed"),
+                              ("Fixed for one; variant open", "open"), ("Partially fixed", "open"),
+                              ("Not fixed", "open"), ("Open (Info)", "open"), ("Accepted-pending", "accepted"),
+                              ("Ruling: residual acceptable", "accepted"), ("Info", "unclear")):
+            self.assertEqual(audit_findings.classify(status), state, status)
+
+    def test_inline_statement_closes(self):
+        text = "**AUD-RM9-ZZZ-01 — a (Low).**\n\nZZZ-01: **Fixed.**\n"
+        self.assertEqual(audit_findings.parse_report("r", text)[0][A + "01"].state, "closed")
+
+
+class Mapping(unittest.TestCase):
+    def test_each_kind(self):
+        f = states(FILES)
+        self.assertEqual({k: v["mapping"] for k, v in f.items() if v["state"] == "closed"},
+                         {"01": "test", "02": "none", "03": "test", "04": "rule"})
+        self.assertEqual(f["03"]["cited_but_missing"], ["gone_test_name"])
+
+    def test_function_name_carries_the_id(self):
+        f = states({**FILES, "crates/x/tests/b.rs": "#[test]\nfn zzz02_is_refused() {}\n"})
+        self.assertEqual(f["02"]["mapping"], "test")
+
+    def test_short_id_used_by_two_areas_proves_nothing(self):
+        other = "### AUD-RM8-ZZZ-04 — other area\n- Status: Fixed\n"
+        f = states({**FILES, "process/audits/AUDIT-OTHER.md": other})
+        self.assertEqual(f["04"]["mapping"], "none")
+
+    def test_the_seeded_gap_fails_the_gate(self):
+        with tree(FILES) as root:
+            code, out = quietly(regression_map.main, ["--root", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn(f"UNMAPPED {A}02", out)
+            self.assertIn(f"NO READABLE STATUS {A}05", out)
+            code, out = quietly(regression_map.main, ["--root", str(root), "--json", "--report-only"])
+            self.assertEqual((code, json.loads(out)["duplicate_ids"]), (0, {}))
+
+    def test_nothing_to_read_is_cannot_check(self):
+        for files in ({}, {"process/audits/AUDIT-X.md": "# empty\n"}):
+            with tree(files) as root:
+                self.assertEqual(quietly(regression_map.main, ["--root", str(root)])[0], 2)
+
+
+class NotEvidence(unittest.TestCase):
+    def mapping(self, extra, ident="02"):
+        return states({**FILES, **extra})[ident]["mapping"]
+
+    def test_text_that_denies_coverage(self):
+        for rel, text in (
+                ("crates/x/tests/b.rs", "// AUD-RM9-ZZZ-02 is not tested yet (TODO)\n"),
+                ("crates/x/tests/b.rs", "// ZZZ-02: no test covers this yet\n"),
+                ("scripts/s.sh", "# TODO: AUD-RM9-ZZZ-02 has no check yet\n")):
+            with tree({**FILES, rel: text}) as root:
+                r = regression_map.report(root)
+                self.assertEqual(r["findings"][1]["mapping"], "none", text)
+                self.assertEqual(r["not_counted"][0]["file"], rel)
+
+    def test_more_phrasings_that_deny_a_test(self):
+        for line in ("this does not cover ZZZ-02", "it doesn't yet exercise ZZZ-02", "no coverage for ZZZ-02",
+                     "FIXME ZZZ-02: write a test", "ZZZ-02 still needs a test", "ZZZ-02 lacks a test",
+                     "this fails to cover ZZZ-02", "this is not testing ZZZ-02", "ZZZ-02 cannot test this"):
+            self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "none", line)
+
+    def test_behaviour_that_sounds_like_a_denial_still_counts(self):
+        text = "// AUD-RM9-ZZZ-02: while restore-pending, the entry is skipped and not written\n"
+        self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
+
+    def test_commented_out_ignored_and_skipped_tests(self):
+        for rel, text in (
+                ("crates/x/tests/b.rs", "/* #[test] fn zzz02_commented_out() {} */\n"),
+                ("crates/x/tests/b.rs", "// #[test]\n// fn zzz02_commented_out() {}\n"),
+                ("crates/x/tests/b.rs", "/* fn zzz02_commented_out() {} */\n"),
+                ("crates/x/tests/b.rs", "#[test]\n#[ignore]\nfn zzz02_ignored() {}\n"),
+                ("crates/x/tests/b.rs", "/// AUD-RM9-ZZZ-02\n#[ignore = \"later\"]\n#[tokio::test]\n"
+                                        "async fn a() { /* ZZZ-02 */ }\n"),
+                ("scripts/tests/t.py", "# def test_zzz02_commented_out():\n"),
+                ("scripts/tests/t.py", "@unittest.skip('later')\ndef test_zzz02_skipped():\n    pass\n")):
+            self.assertEqual(self.mapping({rel: text}), "none", text)
+
+    def test_the_test_after_an_ignored_one_counts(self):
+        text = ("#[test]\n#[ignore]\nfn a() {}\n#[test]\nfn zzz02_live() {}\n")
+        self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
+
+    def test_a_pointer_after_a_denial_cites_nothing(self):
+        for note, kept in (("No regression test. See `refused_write_is_dropped`.", False),
+                           ("No unit test. Test `refused_write_is_dropped` covers it.", True),
+                           ("See `refused_write_is_dropped`.", True)):
+            report = fixture("AUDIT-SEED.md").replace(
+                "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n",
+                f"| ZZZ-02 | Medium | **Fixed** | {note} |\n")
+            f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
+            self.assertEqual("refused_write_is_dropped" in f["tests_cited"], kept, note)
+
+    def test_audit_text_that_denies_a_test_cites_nothing(self):
+        row = "| ZZZ-02 | Medium | **Fixed** | |\n"
+        for note in ("Regression test: none; test `refused_write_is_dropped` does not cover this",
+                     "Fixed. No test for it; `refused_write_is_dropped` is not tested here"):
+            report = fixture("AUDIT-SEED.md").replace(
+                "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n", row.replace("| |", f"| {note} |"))
+            f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
+            self.assertEqual((f["mapping"], f["tests_cited"]), ("none", {}), note)
+
+
+class NothingVanishes(unittest.TestCase):
+    def check(self, name, text, expected):
+        files = {**FILES, f"process/audits/{name}": text}
+        with tree(files) as root:
+            code, out = quietly(regression_map.main, ["--root", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn(expected, out)
+
+    def test_row_for_an_undefined_id_without_a_status_column(self):
+        self.check("AUDIT-T.md", "| ID | Title | Sev |\n|---|---|---|\n| ABC-02 | x | High |\n",
+                   "UNDEFINED ID ABC-02 in process/audits/AUDIT-T.md")
+
+    def test_report_in_an_unknown_format(self):
+        self.check("AUDIT-NEW.md", "## Finding ABC-1: bad (High)\n",
+                   "NO FINDINGS PARSED process/audits/AUDIT-NEW.md")
+
+
+class Repository(unittest.TestCase):
+    def test_reads_the_audit_reports(self):
+        r = regression_map.report(ROOT)
+        self.assertGreater(len(r["findings"]), 200)
+        self.assertEqual([f["id"] for f in r["findings"] if f["id"].startswith("AUD-UNKNOWN")], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

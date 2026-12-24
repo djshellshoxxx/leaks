@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Candor project security.txt (RFC 9116), served at /.well-known/security.txt.
+# TEMPLATE, NOT PUBLISHABLE. Replace every placeholder value with one that the Security Lead
+# has confirmed and delete a line whose channel does not exist. Do not guess an address.
+# Then delete this comment block and run tools/release/securitytxt_lint.py on the result.
+Contact: TODO-ONION-REPORTING-CHANNEL-URI
+Contact: TODO-SECURITY-TEAM-MAILTO-URI
+Contact: TODO-FORGE-PRIVATE-REPORTING-URL
+Expires: TODO-RFC3339-DATE-TIME-LESS-THAN-ONE-YEAR-AHEAD
+Encryption: TODO-OPENPGP-KEY-URI
+Policy: TODO-SECURITY-POLICY-URL
+Canonical: TODO-CANONICAL-URL-OF-THIS-FILE
+Preferred-Languages: en
