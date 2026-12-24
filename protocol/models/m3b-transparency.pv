@@ -1,0 +1,84 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+M3b: transparency, agreement between verifiers (specs/04 sections 14.3, 14.5 VR-2 and VR-3; ADR-036(5)). FM-4.
+
+The log, its LOG_KEY and the tenant onion are the attacker's (a compromised Z-CORE or intake).
+A checkpoint commits to the whole entry list: root = hash((size, entries)) stands for the
+RFC 6962 tree, so inclusion and consistency proofs are not modelled; their soundness is assumed.
+Witnesses: W1 outside the operating organisation (external), W2 inside it. An honest witness
+cosigns only checkpoints consistent with the last one it cosigned. That rule is ASSUMED, as two
+restrictions: one root per tree size, and, for the two example sizes N1 (entries e) and N2
+(entries (x, y)), the larger tree extends the smaller one (x = e). The lemmas therefore show that
+the verifiers' cosignature policy carries the witness rule over to every pair of verifiers; they
+do not show that a witness implementation enforces it, and cover no other pair of sizes.
+Policy of EE/GOV/MANAGED: two distinct valid cosignatures, at least one external.
+Each verifier (sealer, Desk, Tier V app) checks the policy and recomputes the root; the Tier V
+app fetches the witness checkpoint over a separate path, which the policy check subsumes here.
+Not modelled: rollback against the high-water mark and the 7-day freshness bound (both are a
+local comparison with stored state and a clock), witness availability.
+*)
+
+free ask_w1, ask_w2: bitstring.
+const W1: bitstring.
+const W2: bitstring.
+const N1: bitstring.
+const N2: bitstring.
+
+event Cosigned(bitstring, bitstring, bitstring).    (* witness, size, root *)
+event WitnessCompromised(bitstring).
+event Accepts(bitstring, bitstring).                 (* size, entries *)
+
+restriction w, s, r1, r2: bitstring;
+  event(Cosigned(w, s, r1)) && event(Cosigned(w, s, r2)) ==> r1 = r2.
+restriction w, e, x, y: bitstring; event(Cosigned(w, N1, hash((N1, e)))) && event(Cosigned(w, N2, hash((N2, (x, y))))) ==> x = e. (*-no-consistency*)
+
+(*@variant broken ce-internal-only: the CE fallback, one cosignature from an internal witness *)
+(*@variant broken no-consistency: a witness cosigns a larger tree without a consistency check *)
+
+(*@lemma T1-same-size-agreement [V-checkpoint-accepted,V-fork-with-both-witnesses]: two verifiers that accept a checkpoint of the same size see the same
+   entries, unless the external witness is compromised *)
+query s, e1, e2: bitstring;
+  event(Accepts(s, e1)) && event(Accepts(s, e2)) ==> e1 = e2 || event(WitnessCompromised(W1)).
+
+(*@lemma T2-extension-agreement [V-both-sizes-accepted,V-fork-across-sizes]: if one verifier accepts the tree of size N1 and another the
+   tree of size N2, the second extends the first, unless the external witness is compromised *)
+query e, x, y: bitstring;
+  event(Accepts(N1, e)) && event(Accepts(N2, (x, y))) ==> x = e || event(WitnessCompromised(W1)).
+
+(*@reach V-checkpoint-accepted *)
+query s, e: bitstring; event(Accepts(s, e)).
+(*@reach V-fork-with-both-witnesses *)
+query s, e1, e2: bitstring;
+  event(Accepts(s, e1)) && event(Accepts(s, e2)) && e1 <> e2
+  && event(WitnessCompromised(W1)) && event(WitnessCompromised(W2)).
+(*@reach V-both-sizes-accepted *)
+query e, y: bitstring; event(Accepts(N1, e)) && event(Accepts(N2, (e, y))).
+(*@reach V-fork-across-sizes *)
+query e, x, y: bitstring;
+  event(Accepts(N1, e)) && event(Accepts(N2, (x, y))) && x <> e
+  && event(WitnessCompromised(W1)) && event(WitnessCompromised(W2)).
+
+letfun note(s: bitstring, r: bitstring) = (L_SIG_CHECKPOINT, tenant, s, r).
+
+let Witness(w: bitstring, kw: bitstring) =
+  ( (!in(c, (s: bitstring, r: bitstring, sl: bitstring));
+      (* the log signature is checked by the witness too; the log key is public here *)
+      event Cosigned(w, s, r);
+      out(c, sign(kw, (L_SIG_COSIGN, note(s, r)))))
+  | (in(c, =ask_w1); if w = W1 then (event WitnessCompromised(W1); out(c, kw)))
+  | (in(c, =ask_w2); if w = W2 then (event WitnessCompromised(W2); out(c, kw))) ).
+
+let Verifier(vlog: bitstring, v1: bitstring, v2: bitstring) =
+  !in(c, (s: bitstring, entries: bitstring, sl: bitstring, c1: bitstring, c2: bitstring));
+  let r = hash((s, entries)) in
+  if verify(vlog, note(s, r), sl) then
+  (*+ce-internal-only if verify(v2, (L_SIG_COSIGN, note(s, r)), c2) then +*)
+  if verify(v1, (L_SIG_COSIGN, note(s, r)), c1) then (*-ce-internal-only*)
+  if verify(v2, (L_SIG_COSIGN, note(s, r)), c2) then (*-ce-internal-only*)
+  event Accepts(s, entries).
+
+process
+  new klog: bitstring; new k1: bitstring; new k2: bitstring;
+  out(c, (klog, vk_of(k1), vk_of(k2)));
+  ( Witness(W1, k1) | Witness(W2, k2) | Verifier(vk_of(klog), vk_of(k1), vk_of(k2)) )

@@ -1,0 +1,187 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+M3a: key directory authorisation, the path from directory entries to "seal to this key"
+(specs/04 sections 9.5, 14.2, 14.4 rules 1 to 5, 14.5 VR-4 and VR-6; ADR-030, ADR-036). FM-4.
+
+The verifier is a sealer or Tier V client (and the importing Desk, VR-9b) that has a snapshot.
+It accepts a member epoch key (MEK) only along this chain, each entry signed over
+"candor/v1/kd-entry" || entry:
+  KEY_ADMIN (K01) and GOVERNANCE_ROLES (K01) name the K15 holders and the independent roles;
+  CHANNEL_IDENTITY seq 1 (creator K08 + 2 distinct K15 + 1 OVERSIGHT K08),
+    seq > 1 (previous CIK + 1 K15), orphan (K01 + 2 distinct K15 + 1 OVERSIGHT K08);
+  USER_KEYS (self K08 + 1 K15 + an out-of-band verifier from an independent role);
+  CHANNEL_ROSTER addition, a loosening (CIK + 1 K15 that did not approve the user's USER_KEYS
+    + 1 independent-role K08);
+  MEMBER_EPOCH (K08 of a user in the roster).
+Persons: K01 (one key, the reconstructed root), key admins A and B, one independent-role
+holder I (OVERSIGHT), the CIK of each honest channel, and users. Each can be compromised.
+Not modelled: time-locks, objections, visibility to members (all are detection, not
+cryptographic prevention), removals (M4 and the README), COI policy, subject_seq, inclusion.
+*)
+
+free ask_k01, ask_a, ask_b, ask_i, ask_cik, ask_user: bitstring.
+
+table admin(bitstring).
+table indep(bitstring).
+table cik(bitstring, bitstring).             (* channel, CIK public *)
+table user(bitstring, bitstring).            (* K08 public, approving K15 public *)
+table member(bitstring, bitstring).          (* channel, K08 public *)
+
+event K01Compromised().
+event AdminCompromised(bitstring).
+event IndepCompromised().
+event CikCompromised(bitstring).
+event UserCompromised(bitstring).
+event HonestMember(bitstring, bitstring).
+event HonestMek(bitstring, bitstring, bitstring).
+event SealTo(bitstring, bitstring, bitstring, bitstring).   (* channel, epoch, MEK, owner *)
+event OrphanAccepted(bitstring, bitstring).
+event HonestChannel(bitstring).
+event Created(bitstring, bitstring).        (* channel, seq-1 CIK *)
+
+(* 14.4 rule 1 with an append-only log (M3b): a channel has one seq-1 CHANNEL_IDENTITY entry, the
+   one appended when it was created. *)
+restriction ch, k1, k2: bitstring; event(Created(ch, k1)) && event(Created(ch, k2)) ==> k1 = k2.
+
+const ADMIN_A: bitstring.
+const ADMIN_B: bitstring.
+
+(*@variant broken same-admin-twice: one K15 approves both the USER_KEYS entry and the roster addition *)
+(*@variant broken no-independent: a roster addition needs no independent-role approver *)
+(*@variant broken no-cik-continuity: a CIK rotation is not signed by the previous CIK *)
+
+(*@lemma D1-no-seal-outside-governance [V-honest-mek-sealed,V-collusion-adds-recipient,V-orphan-rekey]: for an honest channel, a verifier seals only to an MEK published by an honest
+   member that honest governance added, or by a compromised roster member. Otherwise the CIK, the
+   independent role and a key admin are compromised and an existing (compromised) user was added,
+   or the CIK, both key admins and the independent role are compromised (a new user needs
+   USER_KEYS and roster approvals from two different key admins), or K01 is *)
+query ch, ep, p, v: bitstring;
+  event(HonestChannel(ch)) && event(SealTo(ch, ep, p, v))
+  ==> event(HonestMek(ch, ep, p))
+   || (event(HonestMember(ch, v)) && event(UserCompromised(v)))
+   || (event(CikCompromised(ch)) && event(IndepCompromised()) && event(UserCompromised(v))
+       && (event(AdminCompromised(ADMIN_A)) || event(AdminCompromised(ADMIN_B))))
+   || (event(CikCompromised(ch)) && event(AdminCompromised(ADMIN_A)) && event(AdminCompromised(ADMIN_B))
+       && event(IndepCompromised()))
+   || event(K01Compromised()).
+
+(*@finding D2-k01-alone: K01 alone is enough. It signs new KEY_ADMIN and GOVERNANCE_ROLES
+   entries, so the "2 K15 + OVERSIGHT" required for an orphan re-key (04 section 14.4 rule 2,
+   section 20) and the approvals of USER_KEYS and roster loosening add no cryptographic barrier
+   beyond K01. The protection is K01's share distribution (section 21.3), the 7-day time-lock,
+   alerts and witnesses *)
+query ch, ep, p, v: bitstring;
+  event(HonestChannel(ch)) && event(SealTo(ch, ep, p, v))
+  ==> event(HonestMek(ch, ep, p))
+   || (event(HonestMember(ch, v)) && event(UserCompromised(v)))
+   || (event(CikCompromised(ch)) && event(IndepCompromised()) && event(UserCompromised(v))
+       && (event(AdminCompromised(ADMIN_A)) || event(AdminCompromised(ADMIN_B))))
+   || (event(CikCompromised(ch)) && event(AdminCompromised(ADMIN_A)) && event(AdminCompromised(ADMIN_B))
+       && event(IndepCompromised()))
+   || (event(K01Compromised()) && event(AdminCompromised(ADMIN_A)) && event(AdminCompromised(ADMIN_B))
+       && event(IndepCompromised())).
+
+(*@reach V-honest-mek-sealed *)
+query ch, ep, p, v: bitstring; event(HonestMek(ch, ep, p)) && event(SealTo(ch, ep, p, v)).
+(*@reach V-collusion-adds-recipient *)
+query ch, ep, p, v: bitstring;
+  event(SealTo(ch, ep, p, v)) && event(CikCompromised(ch)) && event(AdminCompromised(ADMIN_A))
+  && event(AdminCompromised(ADMIN_B)) && event(IndepCompromised()).
+(*@reach V-orphan-rekey *)
+query ch, k: bitstring; event(OrphanAccepted(ch, k)).
+
+letfun kd(x: bitstring) = (L_SIG_KD, x).
+
+(* ---- verifier: accumulates what a snapshot proves (all checks are monotone) ---- *)
+let Verifier(vk01: bitstring) =
+  ( (!in(c, (v: bitstring, s: bitstring));
+      if verify(vk01, kd((E_KEY_ADMIN, v)), s) then insert admin(v))
+  | (!in(c, (v: bitstring, s: bitstring));
+      if verify(vk01, kd((E_GOVERNANCE, v)), s) then insert indep(v))
+  | (* CHANNEL_IDENTITY seq 1 *)
+    (!in(c, (ch: bitstring, k: bitstring, cr: bitstring, a1: bitstring, a2: bitstring, o: bitstring,
+             s0: bitstring, s1: bitstring, s2: bitstring, s3: bitstring));
+      let e = (E_CHANNEL_IDENTITY, ch, empty, k) in
+      get admin(=a1) in get admin(=a2) in
+      if a1 <> a2 then
+      get indep(=o) in
+      if verify(cr, kd(e), s0) && verify(a1, kd(e), s1) && verify(a2, kd(e), s2) && verify(o, kd(e), s3) then
+      event Created(ch, k);
+      insert cik(ch, k))
+  | (* CHANNEL_IDENTITY seq > 1: continuity with the previous CIK *)
+    (!in(c, (ch: bitstring, old: bitstring, k: bitstring, a1: bitstring, s0: bitstring, s1: bitstring));
+      let e = (E_CHANNEL_IDENTITY, ch, old, k) in
+      get cik(=ch, =old) in (*-no-cik-continuity*)
+      get admin(=a1) in
+      if verify(old, kd(e), s0) && verify(a1, kd(e), s1) then
+      insert cik(ch, k))
+  | (* orphan re-key *)
+    (!in(c, (ch: bitstring, k: bitstring, a1: bitstring, a2: bitstring, o: bitstring,
+             s0: bitstring, s1: bitstring, s2: bitstring, s3: bitstring));
+      let e = (E_ORPHAN, ch, k) in
+      get admin(=a1) in get admin(=a2) in
+      if a1 <> a2 then
+      get indep(=o) in
+      if verify(vk01, kd(e), s0) && verify(a1, kd(e), s1) && verify(a2, kd(e), s2) && verify(o, kd(e), s3) then
+      event OrphanAccepted(ch, k);
+      insert cik(ch, k))
+  | (* USER_KEYS *)
+    (!in(c, (v: bitstring, a1: bitstring, o: bitstring, s0: bitstring, s1: bitstring, s2: bitstring));
+      let e = (E_USER_KEYS, v) in
+      get admin(=a1) in get indep(=o) in
+      if verify(v, kd(e), s0) && verify(a1, kd(e), s1) && verify(o, kd(e), s2) then
+      insert user(v, a1))
+  | (* CHANNEL_ROSTER addition (a loosening) *)
+    (!in(c, (ch: bitstring, v: bitstring, k: bitstring, a2: bitstring, o: bitstring,
+             s0: bitstring, s1: bitstring, s2: bitstring));
+      let e = (E_ROSTER, ch, v) in
+      get cik(=ch, =k) in
+      get user(=v, a1) in
+      get admin(=a2) in
+      if a2 <> a1 then (*-same-admin-twice*)
+      get indep(=o) in (*-no-independent*)
+      if verify(k, kd(e), s0) && verify(a2, kd(e), s1) then
+      if verify(o, kd(e), s2) then (*-no-independent*)
+      insert member(ch, v))
+  | (* MEMBER_EPOCH, then sealing (VR-6) *)
+    (!in(c, (ch: bitstring, v: bitstring, ep: bitstring, p: bitstring, s: bitstring));
+      get member(=ch, =v) in
+      if verify(v, kd((E_MEMBER_EPOCH, ch, v, ep, p)), s) then
+      event SealTo(ch, ep, p, v)) ).
+
+(* ---- honest governance: signers sign only what the out-of-band process approved ---- *)
+let Governance(k01: bitstring, ka: bitstring, kb: bitstring, ki: bitstring) =
+  ( (* a new channel created by an honest member *)
+    !new ch: bitstring;
+     new kc: bitstring; new kcr: bitstring;
+     event HonestChannel(ch);
+     event Created(ch, vk_of(kc));
+     let e = (E_CHANNEL_IDENTITY, ch, empty, vk_of(kc)) in
+     out(c, (ch, vk_of(kc), vk_of(kcr), vk_of(ka), vk_of(kb), vk_of(ki),
+             sign(kcr, kd(e)), sign(ka, kd(e)), sign(kb, kd(e)), sign(ki, kd(e))));
+     ( (* an honest user joins this channel *)
+       (!new k08: bitstring;
+        let v = vk_of(k08) in
+        let eu = (E_USER_KEYS, v) in
+        let er = (E_ROSTER, ch, v) in
+        event HonestMember(ch, v);
+        out(c, (v, vk_of(ka), vk_of(ki), sign(k08, kd(eu)), sign(ka, kd(eu)), sign(ki, kd(eu))));
+        out(c, (ch, v, vk_of(kc), vk_of(kb), vk_of(ki), sign(kc, kd(er)), sign(kb, kd(er)), sign(ki, kd(er))));
+        ( (!in(c, ep: bitstring); new sk: bitstring;
+            event HonestMek(ch, ep, pk_of(sk));
+            out(c, (ch, v, ep, pk_of(sk), sign(k08, kd((E_MEMBER_EPOCH, ch, v, ep, pk_of(sk)))))))
+        | (in(c, =ask_user); event UserCompromised(v); out(c, k08)) ))
+     | (in(c, =ask_cik); event CikCompromised(ch); out(c, kc)) ) ).
+
+process
+  new k01: bitstring; new ka: bitstring; new kb: bitstring; new ki: bitstring;
+  out(c, (vk_of(k01), vk_of(ka), vk_of(kb), vk_of(ki)));
+  out(c, (vk_of(ka), sign(k01, kd((E_KEY_ADMIN, vk_of(ka))))));
+  out(c, (vk_of(kb), sign(k01, kd((E_KEY_ADMIN, vk_of(kb))))));
+  out(c, (vk_of(ki), sign(k01, kd((E_GOVERNANCE, vk_of(ki))))));
+  ( Verifier(vk_of(k01)) | Governance(k01, ka, kb, ki)
+  | (in(c, =ask_k01); event K01Compromised(); out(c, k01))
+  | (in(c, =ask_a); event AdminCompromised(ADMIN_A); out(c, ka))
+  | (in(c, =ask_b); event AdminCompromised(ADMIN_B); out(c, kb))
+  | (in(c, =ask_i); event IndepCompromised(); out(c, ki)) )

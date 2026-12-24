@@ -1,0 +1,13 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+*)
+(* Fixture for run.sh --self-test: tag and variant parsing. Not a model. *)
+(*@variant broken drop-check: drops the check *)
+(*@variant fix add-check: adds a check *)
+(*@lemma L-one [V-a,V-b]: text *)
+(*@reach V-a *)
+(*@reach V-b *)
+(*@limit X-lim: text *)
+(*@finding F-x: text *)
+  if x then (*-drop-check*) CHECKED
+  (*+add-check if added then +*)
