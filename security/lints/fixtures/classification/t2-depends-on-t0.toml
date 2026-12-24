@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A T2 crate that links the crypto core.
+expect = ["CL006"]
+extends = "good.toml"
+
+[files]
+"security/classification.toml" = '''
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-app/"
+tier = "T2"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+'''
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+[dependencies]
+core = { package = "candor-core", path = "../candor-core" }
+'''

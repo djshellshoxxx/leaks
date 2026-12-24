@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Smallest tree that passes.
+expect = []
+
+[files]
+"Cargo.toml" = '''
+[workspace]
+members = ["crates/*"]
+[workspace.lints.rust]
+unsafe_code = "forbid"
+[workspace.lints.clippy]
+unwrap_used = "deny"
+'''
+"Cargo.lock" = '''
+[[package]]
+name = "cc"
+version = "1.0.0"
+[[package]]
+name = "blake3"
+version = "1.8.2"
+dependencies = ["cc"]
+'''
+"crates/candor-core/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+'''
+"crates/candor-core/src/lib.rs" = '''
+// unsafe { } in a comment is ignored
+pub fn f() -> &'static str {
+    "unsafe fn"
+}
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+}
+'''
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+'''
+"crates/candor-app/src/lib.rs" = '''
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+'''
+"crates/candor-memlock/Cargo.toml" = '''
+[package]
+name = "candor-memlock"
+[lints.rust]
+unsafe_code = "deny"
+[lints.clippy]
+unwrap_used = "deny"
+'''
+"crates/candor-memlock/src/lib.rs" = '''
+pub fn f() {
+    // SAFETY: fixture
+    unsafe { g() }
+}
+'''
+"security/classification.toml" = '''
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-app/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+'''
+"security/unsafe-allowlist.toml" = '''
+[[crate]]
+name = "candor-memlock"
+reason = "fixture"
+'''
+"security/rule-of-2.toml" = '''
+[[component]]
+id = "C-1"
+crates = ["candor-core", "candor-app", "candor-memlock"]
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "fixture"
+'''
+"security/proof-tcb.toml" = '''
+[[dep]]
+name = "blake3"
+version = "1.8.2"
+used_for = "x"
+verified = "none"
+modelled = "none"
+admitted = "all"
+arch_fallbacks = "none"
+'''
+"security/memory-unsafe-inventory.md" = '''
+| `blake3` | native |
+'''
+"supply-chain/crypto-set.txt" = '''
+# crypto
+blake3
+'''

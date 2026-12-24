@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A new file and a new crate without a rule.
+expect = ["CL001", "CL003", "R2002"]
+extends = "good.toml"
+
+[files]
+"stray.sh" = '''
+echo
+'''
+"crates/candor-new/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+'''
+"crates/candor-new/src/lib.rs" = '''
+'''
