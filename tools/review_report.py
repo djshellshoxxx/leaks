@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Compile specs/REVIEW-REPORT.md from process/REVIEW-{A,B,C}.md and process/DISP-*.md."""
 import collections
 import pathlib

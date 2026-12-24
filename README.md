@@ -11,7 +11,7 @@ Candor (working name) is a specification for an anonymous reporting, source-comm
 - **Community Edition** — free, AGPL-3.0-or-later, self-hostable, with the **same** anonymity, cryptographic and security protections as the commercial edition.
 - **Enterprise / Government Edition** — commercially supported modules (HA, fleet management, SSO bridging, compliance packs, integrations, managed hosting) that never sit in the source trust path.
 
-This repository contains the **research and specifications** and the first part of the **Community Edition implementation** (Rust crates under `crates/`: crypto library, safe file handling, audit log, source-facing pages, intake store, sealer, intake web service, host configuration). Each finished component passed an independent security audit (`process/audits/`); the internal case zone, recipient app and operations stages are not finished. See `process/STATUS.md` for exactly what is done, what is not cleared, and what needs people.
+This repository contains the **research and specifications** and the first part of the **Community Edition implementation** (Rust crates under `crates/`: crypto library, safe file handling, audit log, source-facing pages, intake store, sealer, intake web service, host configuration). Finished components were checked in internal AI-assisted audits (`process/audits/`; not human or external audits); the internal case zone, recipient app and operations stages are not finished. See `process/STATUS.md` for exactly what is done, what is not cleared, and what needs people.
 
 > Candor is not "unhackable", "perfectly anonymous" or "untraceable". Every protection in these documents states what is protected, from whom, under which assumptions (`specs/40-SECURITY-ASSUMPTIONS.md`), and what residual risk remains.
 
@@ -47,11 +47,15 @@ The script exits non-zero if any requirement ID is duplicated or any security re
 
 ## Status
 
-Specification set: complete draft v1.0 (2026-09-30). Implementation: RM-0, RM-1 and most of RM-2 (intake zone) are built and audited; RM-3 (case zone) is partly started; RM-4 onwards is not started. Research limitations (blocked primary sources, items marked UNVERIFIED) are listed in `specs/00-RESEARCH.md` §1. **Not ready for real use**: external audits and a cryptography review are required before any release. Details and the hand-off list: `process/STATUS.md`.
+Specification set: complete draft v1.0 (2026-09-30). Implementation: RM-0, RM-1 and most of RM-2 (intake zone) are built, internal AI-assisted audit only; RM-3 (case zone) is partly started; RM-4 onwards is not started. Research limitations (blocked primary sources, items marked UNVERIFIED) are listed in `specs/00-RESEARCH.md` §1. **Not ready for real use**: external audits and a cryptography review are required before any release. Details and the hand-off list: `process/STATUS.md`.
 
 ## Preview site
 
 A static design preview (landing page plus every source-interface screen rendered from `candor-source-ui`) lives in `docs/` for GitHub Pages. Regenerate the screens with `cargo run -p candor-source-ui --example render_all` and copy the `en_*` pages into `docs/preview/`. The preview is not a live service and accepts nothing.
+
+## Wiki
+
+Wiki source pages are in [docs/wiki/](docs/wiki/Home.md): a navigation layer for the specs, the developer commands and the codebase map. Authoritative content remains in `specs/`.
 
 ## Support
 

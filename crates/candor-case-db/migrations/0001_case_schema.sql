@@ -1321,11 +1321,14 @@ BEGIN
   END LOOP;
 END
 $acl$;
--- The creator inserts their own membership row first (case creation).
+-- A user MUST NOT be able to enroll themself merely by setting user_id
+-- to their own identity. Until case creation has a separately authorized,
+-- transaction-safe provisioning path, candor_case receives read-only member
+-- grants below. Never restore the unrestricted self-membership exception.
 DROP POLICY p_case_acl ON core.case_member;
 CREATE POLICY p_case_acl ON core.case_member AS RESTRICTIVE FOR ALL TO candor_case
   USING (acl.is_case_member(case_member.case_id))
-  WITH CHECK (user_id = candor.uid() OR acl.is_case_member(case_member.case_id));
+  WITH CHECK (acl.is_case_member(case_member.case_id));
 CREATE POLICY p_case_acl ON core.attachment AS RESTRICTIVE FOR ALL TO candor_case
   USING (EXISTS (SELECT 1 FROM core.message g WHERE g.tenant_id = candor.tenant() AND g.message_id = attachment.message_id
                  AND acl.is_case_member(g.case_id)))
@@ -1403,7 +1406,10 @@ GRANT UPDATE (state, header_digest, escalated_date) ON core.import_envelope TO c
 GRANT DELETE ON core.import_envelope TO candor_worker;
 GRANT SELECT, UPDATE, DELETE ON core.import_envelope_part TO candor_worker;
 -- 5.2.4 cases.
-GRANT SELECT, INSERT, UPDATE, DELETE ON core."case", core.submission, core.case_member, core.case_state_history, core.sla_timer TO candor_case;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core."case", core.submission, core.case_state_history, core.sla_timer TO candor_case;
+-- Fail closed: only a dedicated, authenticated membership service may write.
+-- Pending that service, candor_case has no member write capability.
+GRANT SELECT ON core.case_member TO candor_case;
 GRANT SELECT (tenant_id, case_id, display_ref, channel_id, workflow_def_id, workflow_version, state, priority, received_date, last_import_month, opened_day, closed_day, key_epoch, retention_policy_id, deletion_due_day, legal_hold, ek_missing, version) ON core."case" TO candor_worker;
 GRANT UPDATE (state, closed_day, deletion_due_day, ek_missing, version) ON core."case" TO candor_worker;
 GRANT DELETE ON core."case" TO candor_worker;
@@ -1416,6 +1422,15 @@ GRANT INSERT ON core.coi_excl_tag TO candor_case;
 GRANT DELETE ON core.coi_excl_tag TO candor_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.case_record, core.message, core.attachment, core.evidence_object, core.evidence_derivative, core.sealed_identity, core.identity_unseal_request TO candor_case;
 GRANT DELETE ON core.case_record, core.message, core.attachment, core.evidence_object, core.evidence_derivative, core.sealed_identity TO candor_worker;
+-- The erasure and blob-GC jobs delete content rows by tenant and case; a DELETE whose WHERE
+-- clause names a column needs SELECT on that column. Key columns only: every *_ct column stays
+-- out of the worker's reach (09 §6.4).
+GRANT SELECT (tenant_id, record_id, case_id) ON core.case_record TO candor_worker;
+GRANT SELECT (tenant_id, message_id, case_id) ON core.message TO candor_worker;
+GRANT SELECT (tenant_id, message_id, evidence_id) ON core.attachment TO candor_worker;
+GRANT SELECT (tenant_id, evidence_id, case_id) ON core.evidence_object TO candor_worker;
+GRANT SELECT (tenant_id, derivative_id, case_id) ON core.evidence_derivative TO candor_worker;
+GRANT SELECT (tenant_id, identity_id, case_id) ON core.sealed_identity TO candor_worker;
 -- 5.2.5 holds and requests.
 GRANT SELECT, INSERT, UPDATE ON core.legal_hold, core.deletion_request, core.wrap_deletion_request TO candor_case;
 GRANT SELECT (tenant_id, hold_id, case_id, placed_by, released_by, release_approved_by, placed_day, released_day, version) ON core.legal_hold TO candor_worker;
