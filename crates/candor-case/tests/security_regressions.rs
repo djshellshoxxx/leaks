@@ -46,17 +46,19 @@ fn principal(tenant: u128, user: u128, role: Role) -> Principal {
     }
 }
 
-fn imported(svc: &mut CaseService) -> CaseId {
-    let Ok(ImportOutcome::Imported(case)) = svc.import(TenantId(1), [21; 32], &mut Audit) else {
-        panic!("the relay import must create a case");
-    };
-    case
+fn imported(svc: &mut CaseService) -> Option<CaseId> {
+    match svc.import(TenantId(1), [21; 32], &mut Audit) {
+        Ok(ImportOutcome::Imported(case)) => Some(case),
+        _ => None,
+    }
 }
 
 #[test]
 fn investigator_cannot_assign_self_without_triage_authority() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     let coi = Coi::default();
     assert_eq!(
         svc.assign(principal(1, 7, Role::Investigator), case, UserId(7), &coi),
@@ -71,7 +73,9 @@ fn investigator_cannot_assign_self_without_triage_authority() {
 #[test]
 fn triage_may_assign_a_non_excluded_recipient() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     let coi = Coi::default();
     assert_eq!(
         svc.assign(principal(1, 9, Role::Triage), case, UserId(7), &coi),
@@ -86,7 +90,9 @@ fn triage_may_assign_a_non_excluded_recipient() {
 #[test]
 fn excluded_recipient_cannot_be_assigned_or_open_a_previously_assigned_case() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     let mut coi = Coi::default();
     let triage = principal(1, 9, Role::Triage);
     assert_eq!(svc.assign(triage, case, UserId(7), &coi), Ok(()));
@@ -104,7 +110,9 @@ fn excluded_recipient_cannot_be_assigned_or_open_a_previously_assigned_case() {
 #[test]
 fn excluded_triage_actor_cannot_assign_others() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     let coi = Coi {
         excluded: vec![(TenantId(1), case, UserId(9))],
         unavailable: false,
@@ -122,7 +130,9 @@ fn excluded_triage_actor_cannot_assign_others() {
 #[test]
 fn inability_to_check_conflicts_fails_closed_and_preserves_assignment() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     let triage = principal(1, 9, Role::Triage);
     assert_eq!(svc.assign(triage, case, UserId(7), &Coi::default()), Ok(()));
     let failed = Coi {
@@ -146,7 +156,9 @@ fn inability_to_check_conflicts_fails_closed_and_preserves_assignment() {
 #[test]
 fn cross_tenant_triage_cannot_assign() {
     let mut svc = CaseService::new();
-    let case = imported(&mut svc);
+    let Some(case) = imported(&mut svc) else {
+        panic!("the relay import must create a case");
+    };
     assert_eq!(
         svc.assign(
             principal(2, 9, Role::Triage),
