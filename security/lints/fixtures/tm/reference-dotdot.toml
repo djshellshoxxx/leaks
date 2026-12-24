@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A reference with a parent step.
+expect = ["TM007"]
+messages = ["missing file crates/candor-x/../"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+`crates/candor-x/src/lib.rs#fn demo`'''
+new = '''
+`crates/candor-x/../candor-x/src/lib.rs`'''

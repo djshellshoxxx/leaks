@@ -8,7 +8,9 @@ Scope-Paths: crates/candor-sealer/
 
 ## 0. Scope and state
 The only process that turns source plaintext into envelopes on Tier W. Holds
-drafts in RAM, derives source keys from the passphrase, verifies key directory
+drafts in RAM, derives source keys (private keys included) from the passphrase,
+opens stored replies with them while a session is live
+(`crates/candor-sealer/src/server/seal.rs#pub(crate) fn open_reply`), verifies key directory
 snapshots, selects recipients (including COI exclusion), writes chaff. Library
 with tests; no daemon binary and no production clock implementation.
 
@@ -69,14 +71,14 @@ flowchart LR
 | AT-021 | Nothing, because sealer output is only ciphertext until import. |
 | AT-022 | Nothing, because the sealer emits no per-submission log line. |
 | AT-023 | Nothing, because nothing is exported. |
-| AT-024 | Plaintext, passphrases, COI ticks and derived keys of sources active in the window; K13 lets chaff be told apart. |
-| AT-025 | Nothing, because epoch private keys are not on the intake and the sealer holds none for stored data. |
+| AT-024 | Plaintext, passphrases, COI ticks and derived private keys of sources active in the window, which open those sources' stored replies; K13 lets chaff be told apart. |
+| AT-025 | Nothing, because a core compromise does not reach sealer memory and recipient epoch private keys are not on the intake. Source private keys exist only in sealer RAM during a session (AT-024, AT-031). |
 | AT-026 | Nothing, because sessions and staging are never backed up. |
 | AT-027 | Nothing, because no admin operation exposes sealer state. |
 | AT-028 | Nothing, because recipient keys are not handled here. |
 | AT-029 | A malicious sealer can add a recipient, keep plaintext or weaken randomness. |
 | AT-030 | Coarse status bands, once a monitor exists. |
-| AT-031 | RAM snapshot gives live plaintext and source keys. |
+| AT-031 | RAM snapshot gives live plaintext and source private keys, which open those sources' stored replies. |
 | AT-032 | Nothing, because no vendor channel exists. |
 
 ## 5a. Inferential analysis
@@ -109,7 +111,8 @@ Existing: `crates/candor-sealer/tests/fail_closed.rs#no_valid_member_epoch_key_f
 Missing: AT-087 statistical run on a composed stack, AT-001, ST-027 memory scan.
 
 ## 9. Residual risks
-- A live root on the intake reads everything sources type while it lasts.
+- A live root on the intake reads everything sources type while it lasts, and can open the stored replies of sources who log in.
+- The sealer links BLAKE3 C and assembly and runs it over source bytes (`security/rule-of-2.toml`, open issue).
 - Holding K13 allows telling real envelopes from chaff.
 - Queued account writes are lost on crash.
 - Chaff bundles above 8 MiB may be distinguishable (bundle policy provisional).

@@ -52,7 +52,7 @@ flowchart LR
 | THR-016 | typed logging API; lint against free-text logging | dependencies can still print on stderr; units discard it |
 | THR-038 | date-only slot streams, shuffled at slot close | database table accepts an exact time for any event; no constraint for source-caused events |
 | THR-037 | hash chain over records | evidence files are outside this feature |
-| THR-018 | dual approval for disposal; append-only triggers | database owner can disable triggers; only witnesses reveal it |
+| THR-018 | dual approval for disposal; append-only triggers | the database owner can disable triggers and rewrite `audit_event` and `audit_checkpoint`. Witnessed checkpoints exist only for the `candor-log` chain; no service signs, witnesses or verifies the database table, so nothing here would reveal it |
 | THR-039 | k threshold and differencing checks in metrics | needs AT-065 and AT-085 end to end |
 | THR-043 | writer uses the system clock | no independent time source |
 | THR-118 | witness sink interface | no witness deployment or monitoring |

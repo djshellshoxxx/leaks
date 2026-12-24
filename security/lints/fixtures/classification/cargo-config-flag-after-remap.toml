@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A root cargo config that does more than remap paths.
+expect = ["LW001"]
+messages = ['may only carry']
+extends = "good.toml"
+
+[files]
+".cargo/config.toml" = '''
+[build]
+rustflags = ["--remap-path-prefix", "-Aunsafe_code"]
+'''
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+reason = "fixture"
+'''

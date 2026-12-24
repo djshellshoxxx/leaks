@@ -12,10 +12,12 @@ Rules checked by security/lints/tm_lint.py:
  - all section headings below stay, in this order;
  - a path in backticks must exist; `path#text` also requires `text` in that file;
  - THR, ST and AT identifiers must exist in specs 02, 29 and 30;
- - every drill AT-020..AT-032 has a row; "Nothing" needs "because ...";
+ - every drill AT-020..AT-032 has a row; "Nothing", "None" or "No" needs "because ...";
  - 5a answers (i) to (iv).
 Only a human Security Lead (and Anonymity Reviewer where 27 §11.4 applies) may set
-"Status: APPROVED"; then list "Security Lead: <handle> <YYYY-MM-DD>" under Approvals.
+"Status: APPROVED"; then list "Security Lead: <handle> <YYYY-MM-DD>" under Approvals,
+and "Anonymity Reviewer: <handle> <YYYY-MM-DD>" or
+"Anonymity Reviewer: not required (<why no 27 §11.4 trigger applies>)".
 AI review is not an approval and not an independent audit.
 -->
 

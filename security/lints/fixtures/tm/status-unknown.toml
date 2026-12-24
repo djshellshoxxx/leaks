@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An invented status.
+expect = ["TM001"]
+messages = ["Status must be"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Status: APPROVED'''
+new = '''
+Status: DONE'''

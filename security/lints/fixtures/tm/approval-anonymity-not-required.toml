@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A stated reason why no 11.4 trigger applies.
+expect = []
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Anonymity Reviewer: fixture-anon 2026-01-01'''
+new = '''
+Anonymity Reviewer: not required (no 27 11.4 trigger)'''

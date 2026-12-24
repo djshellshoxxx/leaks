@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Workspace no longer forbids unsafe and the roots do not.
-expect = ["US003"]
+expect = ["LW005", "US003"]
 extends = "good.toml"
 
 [files]
@@ -11,4 +11,8 @@ members = ["crates/*"]
 unsafe_code = "warn"
 [workspace.lints.clippy]
 unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
 '''

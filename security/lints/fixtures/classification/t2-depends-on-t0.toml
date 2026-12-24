@@ -33,6 +33,10 @@ reason = "fixture"
 path = "Cargo.lock"
 tier = "T1"
 reason = "fixture"
+[[rule]]
+path = "clippy.toml"
+tier = "T1"
+reason = "fixture"
 '''
 "crates/candor-app/Cargo.toml" = '''
 [package]

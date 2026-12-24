@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crypto-set crate with no proof-tcb entry.
+expect = ["PT001"]
+messages = ['missing from proof-tcb']
+extends = "good.toml"
+
+[files]
+"supply-chain/crypto-set.txt" = '''
+blake3
+sha2
+'''

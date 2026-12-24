@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A draft whose Approvals is not none.
+expect = ["TM001"]
+messages = ["a draft must list Approvals: none"]
+extends = "good-draft.toml"
+
+[[replace]]
+file = "security/threat-model/features/draft.md"
+old = '''
+Approvals: none (Security Lead: pending)'''
+new = '''
+Approvals: Security Lead: pending'''

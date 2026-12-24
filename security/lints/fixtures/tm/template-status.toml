@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A template that does not start as a draft.
+expect = ["TM001"]
+messages = ["template must start as"]
+extends = "good.toml"
+
+[files]
+"security/threat-model/features/TEMPLATE.md" = '''
+# T
+
+Status: APPROVED
+
+## 0. a
+## 1. a
+## 2. a
+## 3. a
+## 4. a
+## 5. a
+## 5a. a
+## 6. a
+## 7. a
+## 8. a
+## 9. a
+'''

@@ -11,4 +11,8 @@ name = "candor-memlock"
 unsafe_code = "deny"
 [lints.clippy]
 unwrap_used = "warn"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
 '''

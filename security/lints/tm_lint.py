@@ -8,13 +8,15 @@ header, mandatory sections, table content, identifiers and file references.
 
 With --pr-body FILE and --changed FILE (one path per line): a change that
 touches a T0 or T1 path needs "Threat-Model: <model path>" or
-"Threat-Model: N/A (<reason>)". A linked model must be valid, cover the changed
-crate paths and be approved (--allow-draft relaxes only the approval).
+"Threat-Model: N/A (<reason>)". The tier comes from classification.toml but
+never drops below floor.py, so a change cannot retier itself out of the rule. A
+linked model must be valid, cover the changed code and be approved
+(--allow-draft relaxes only the approval).
 
   TM001 header or approval state   TM005 inferential analysis (5a)
   TM002 missing or misordered section  TM006 unknown THR, ST or AT identifier
   TM003 section content            TM007 reference to a missing file or text
-  TM004 compromise-drill rows      TM008 changed crate path not in model scope
+  TM004 compromise-drill rows      TM008 changed code path not in model scope
   TL001 no Threat-Model line       TL003 linked model missing or invalid
   TL002 N/A without a reason       TL004 linked model not approved
 
@@ -33,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from classification_lint import Rules  # noqa: E402
 from common import LintError, read_text, read_toml, run_fixtures  # noqa: E402
+from floor import min_tier  # noqa: E402
 
 MODEL_DIRS = ("security/threat-model/features", "threat-model/features")
 SECTIONS = ("0.", "1.", "2.", "3.", "4.", "5.", "5a.", "6.", "7.", "8.", "9.")
@@ -44,7 +47,20 @@ REF_PREFIXES = (
     "crates/", "deploy/", "specs/", "security/", "tools/", "scripts/",
     "docs/", "supply-chain/", "process/", ".github/",
 )
-APPROVAL_RE = re.compile(r"Security Lead: (?!pending)\S+ \d{4}-\d{2}-\d{2}")
+_NOBODY = r"(?!(?i:pending|tbd|none|unassigned|unstaffed)\b)"
+_SIGNED = _NOBODY + r"\S+ \d{4}-\d{2}-\d{2}"
+LEAD_RE = re.compile(r"Security Lead: " + _SIGNED)
+# 27 §10.3: the Anonymity Reviewer also signs unless no §11.4 trigger applies.
+ANON_RE = re.compile(r"Anonymity Reviewer: (" + _SIGNED + r"|not required \([^)]+\))")
+ANON_SIGNED_RE = re.compile(r"Anonymity Reviewer: " + _SIGNED)
+# An unclosed comment hides everything after it from a reader.
+COMMENT_RE = re.compile(r"<!--.*?(-->|\Z)", re.S)
+NOTHING_RE = re.compile(r"(?i)(nothing|none|no|n/a)\b")
+EMPHASIS = "*_`~ "
+CATCH_ALL_SCOPES = ("", ".", "crates")
+# Changes under these need to be inside a linked model's Scope-Paths; other
+# trust paths (lock file, root manifests, vet store) travel with them.
+SCOPED_DIRS = ("crates/", "deploy/", ".github/", ".cargo/", "scripts/", "tools/", "security/")
 LINK_RE = re.compile(r"^[ \t]*Threat-Model:[ \t]*(.*?)[ \t]*$", re.M)
 NA_RE = re.compile(r"^N/A\s*\((.*)\)$")
 
@@ -122,7 +138,7 @@ def check_model(root: Path, path: Path, known: dict[str, set[str]]) -> list[tupl
     name = path.relative_to(root).as_posix()
     raw = read_text(path)
     template = path.name == "TEMPLATE.md"
-    text = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    text = COMMENT_RE.sub("", raw)
     out: list[tuple[str, str]] = []
     order, body = split_sections(text)
     if tuple(order) != SECTIONS:
@@ -140,16 +156,20 @@ def check_model(root: Path, path: Path, known: dict[str, set[str]]) -> list[tupl
     if status == DRAFT:
         if "(DRAFT, NOT APPROVED)" not in title:
             out.append(("TM001", f"{name}: a draft must say (DRAFT, NOT APPROVED) in its title"))
-        if not approvals.startswith("none") or APPROVAL_RE.search(approvals):
+        if not approvals.startswith("none") or LEAD_RE.search(approvals) or ANON_SIGNED_RE.search(approvals):
             out.append(("TM001", f"{name}: a draft must list Approvals: none"))
     elif status == "APPROVED":
-        if not APPROVAL_RE.search(approvals) or "DRAFT" in title:
+        if not LEAD_RE.search(approvals) or "DRAFT" in title:
             out.append(("TM001", f"{name}: APPROVED needs 'Security Lead: <handle> <date>' and no DRAFT title"))
+        if not ANON_RE.search(approvals):
+            out.append(("TM001", f"{name}: APPROVED needs 'Anonymity Reviewer: <handle> <date>' or 'not required (why)'"))
     else:
         out.append(("TM001", f"{name}: Status must be {DRAFT!r} or 'APPROVED'"))
     scope = header_value(text, "Scope-Paths").split()
     if not scope or any(".." in Path(s).parts or not (root / s).exists() for s in scope):
         out.append(("TM001", f"{name}: Scope-Paths must list existing paths"))
+    if any(s.startswith(("/", "./")) or s.rstrip("/") in CATCH_ALL_SCOPES for s in scope):
+        out.append(("TM001", f"{name}: Scope-Paths must not cover everything"))
 
     for section in ("0.", "6.", "9."):
         if not body.get(section):
@@ -176,7 +196,7 @@ def check_model(root: Path, path: Path, known: dict[str, set[str]]) -> list[tupl
         answer = drills.get(drill, "")
         if not answer:
             out.append(("TM004", f"{name}: no answer for {drill}"))
-        elif answer.lower().startswith("nothing") and " because " not in answer:
+        elif NOTHING_RE.match(answer.lstrip(EMPHASIS)) and " because " not in answer:
             out.append(("TM004", f"{name}: {drill} answers 'nothing' without 'because'"))
 
     header, rows = table(body.get("5a.", ""))
@@ -186,7 +206,7 @@ def check_model(root: Path, path: Path, known: dict[str, set[str]]) -> list[tupl
         out.append(("TM005", f"{name}: 5a needs rows with every cell filled"))
     else:
         for row in rows:
-            if any(c.lower().startswith("yes") for c in row[1:5]) and not re.search(r"\b(ST|AT)-\d{3}", row[5]):
+            if any(c.lstrip(EMPHASIS).lower().startswith("yes") for c in row[1:5]) and not re.search(r"\b(ST|AT)-\d{3}", row[5]):
                 out.append(("TM005", f"{name}: 5a {row[0]!r} has a 'yes' without a test"))
 
     for prefix, number in sorted(set(ID_RE.findall(text))):
@@ -214,11 +234,15 @@ def check_link(root: Path, pr_body: str, changed: list[str], allow_draft: bool) 
     changed = [c.strip() for c in changed if c.strip()]
     if not changed:
         raise LintError("the changed-path list is empty")
-    # An unclassified path is treated as trust path (fail closed).
-    trust = [c for c in changed if rules.rules.get(rules.match(c) or "", "T1") != "T2"]
+    # An unclassified path is treated as trust path (fail closed), and so is any
+    # path with a floor tier, whatever this tree's classification says.
+    trust = [
+        c for c in changed
+        if min_tier(c) in ("T0", "T1") or rules.rules.get(rules.match(c) or "", "T1") != "T2"
+    ]
     if not trust:
         return findings
-    links = LINK_RE.findall(re.sub(r"<!--.*?-->", "", pr_body, flags=re.S))
+    links = LINK_RE.findall(COMMENT_RE.sub("", pr_body))
     if not links:
         return findings + [("TL001", f"T0/T1 change without a Threat-Model line, e.g. {trust[0]}")]
     scope: list[str] = []
@@ -246,11 +270,21 @@ def check_link(root: Path, pr_body: str, changed: list[str], allow_draft: bool) 
     if linked and waived:
         findings.append(("TL002", "do not combine a model link with N/A"))
     if scope and not waived:
-        for c in trust:
-            covered = any(c == s or (s.endswith("/") and c.startswith(s)) for s in scope)
-            if c.startswith("crates/") and not covered:
-                findings.append(("TM008", f"{c} is outside the Scope-Paths of the linked model(s)"))
+        findings += check_scope(trust, scope)
     return findings
+
+
+def check_scope(trust: list[str], scope: list[str]) -> list[tuple[str, str]]:
+    """The linked models must cover the change. Model files need no coverage."""
+    code = [c for c in trust if not c.startswith(MODEL_DIRS)]
+
+    def covered(c: str) -> bool:
+        return any(c == s or (s.endswith("/") and c.startswith(s)) for s in scope)
+
+    outside = [c for c in code if c.startswith(SCOPED_DIRS) and not covered(c)]
+    if code and not outside and not any(covered(c) for c in code):
+        outside = code[:1]
+    return [("TM008", f"{c} is outside the Scope-Paths of the linked model(s)") for c in outside]
 
 
 def check_fixture(root: Path, fixture: dict) -> list[tuple[str, str]]:

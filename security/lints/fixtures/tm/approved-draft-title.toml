@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# APPROVED with a DRAFT title.
+expect = ["TM001"]
+messages = ["no DRAFT title"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+# Threat model: demo'''
+new = '''
+# Threat model: demo (DRAFT)'''

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A referenced file that does not exist.
+expect = ["TM007"]
+messages = ["missing file crates/candor-x/src/gone.rs"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+`crates/candor-x/src/lib.rs#fn demo`'''
+new = '''
+`crates/candor-x/src/gone.rs`'''

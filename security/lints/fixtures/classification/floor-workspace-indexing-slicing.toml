@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workspace drops indexing_slicing.
+expect = ["LW005"]
+messages = ['workspace clippy::indexing_slicing is']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+indexing_slicing = "warn"
+'''
+new = '''
+'''

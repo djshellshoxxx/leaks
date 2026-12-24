@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Tests section names no test.
+expect = ["TM003"]
+messages = ["names no ST or AT"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+## 8. Tests
+ST-004.'''
+new = '''
+## 8. Tests
+Later.'''

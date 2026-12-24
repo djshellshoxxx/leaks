@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Allow-list entry without a reason.
+expect = ["US001"]
+messages = ['without reason']
+extends = "good.toml"
+
+[files]
+"security/unsafe-allowlist.toml" = '''
+[[crate]]
+name = "candor-memlock"
+'''

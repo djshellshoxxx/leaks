@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Catch-all, stale rule and a nested downgrade.
-expect = ["CL002", "CL004", "CL005"]
+expect = ["CL002", "CL004", "CL005", "CL007"]
 extends = "good.toml"
 
 [files]
@@ -31,6 +31,10 @@ tier = "T1"
 reason = "fixture"
 [[rule]]
 path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "clippy.toml"
 tier = "T1"
 reason = "fixture"
 [[rule]]

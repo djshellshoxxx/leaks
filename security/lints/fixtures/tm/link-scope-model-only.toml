@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A change to a model needs no coverage.
+expect = []
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["security/threat-model/features/demo.md"]

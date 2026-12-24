@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The allow-listed crate may open unsafe_code on its one module.
+expect = []
+extends = "good.toml"
+
+[files]
+"crates/candor-memlock/src/lib.rs" = '''
+#[allow(unsafe_code)]
+mod sys;
+'''
+"crates/candor-memlock/src/sys.rs" = '''
+pub fn f() {
+    // SAFETY: fixture
+    unsafe { g() }
+}
+'''

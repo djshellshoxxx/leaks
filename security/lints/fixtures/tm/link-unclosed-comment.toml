@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An N/A line inside an unclosed comment does not count.
+expect = ["TL001"]
+messages = ["T0/T1 change without"]
+extends = "good.toml"
+pr_body = '''
+Fix.
+<!--
+Threat-Model: N/A (comment typo only)
+'''
+changed = ["crates/candor-x/src/lib.rs"]

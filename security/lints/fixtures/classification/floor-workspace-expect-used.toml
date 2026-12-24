@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workspace switches expect_used off.
+expect = ["LW005"]
+messages = ['workspace clippy::expect_used is', '[workspace.lints] allows clippy::expect_used']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+expect_used = "deny"
+'''
+new = '''
+expect_used = "allow"
+'''

@@ -9,101 +9,60 @@ Checks, against the files of one repository:
   CL004 nested rule lowers the tier of the rule around it
   CL005 rule that matches no file
   CL006 T2 crate depends on a T0 candor crate (SDL-004)
+  CL007 path classified below its 27 §4 minimum tier
   US001 bad unsafe allow-list entry
   US002 `unsafe` code in a crate that is not allow-listed
   US003 crate that neither inherits nor declares forbid(unsafe_code)
-  LW001 crate-local clippy or cargo configuration file
+  LW001 crate-local clippy or cargo configuration file, or a root
+        .cargo/config.toml with anything but --remap-path-prefix flags
   LW002 crate that does not inherit [workspace.lints]
   LW003 allow-listed crate with lints weaker than the workspace
-  LW004 crate root that allows a panic-class lint for the whole crate
+  LW004 a lint table, or a module-wide (or wider) attribute in non-test code,
+        that allows a lint of the deny set
+  LW005 [workspace.lints] below the floor in floor.py
+  LW006 root clippy.toml missing or without a required ban
   R2001 component with all three Rule-of-2 properties (IMP-STD-024)
   R2002 crate missing from rule-of-2.toml, or bad component entry
+  R2003 untrusted-input, high-privilege component linking C or assembly
+        without a recorded open_issue
   MU001 lock entry with native code missing from the inventory (27 §9)
   PT001 crypto dependency or version missing from proof-tcb.toml (SL-R-004)
 
 Exit status: 0 clean, 1 findings, 2 the lint could not run.
 This is a text-level check: it does not prove that no unsafe code is linked, and
-it does not replace review.
+it does not replace review. Its floors are in floor.py.
 """
 
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import LintError, read_text, read_toml, repo_files, run_fixtures  # noqa: E402
+from floor import (  # noqa: E402
+    BAN_ALLOW_SITES,
+    CLIPPY_FLOOR,
+    DENY_SET,
+    OPTIONAL_RULES,
+    WORKSPACE_FLOOR,
+    min_tier,
+)
+from rustscan import attributes, strip_rust, test_only_files, test_regions  # noqa: E402
 
 TIERS = {"T0": 0, "T1": 1, "T2": 2}
 LEVELS = {"allow": 0, "warn": 1, "deny": 2, "forbid": 3}
-PANIC_LINTS = (
-    "clippy::unwrap_used",
-    "clippy::expect_used",
-    "clippy::panic",
-    "clippy::indexing_slicing",
-    "clippy::arithmetic_side_effects",
-    "clippy::undocumented_unsafe_blocks",
-    "clippy::all",
-    "clippy::restriction",
-    "unsafe_code",
-    "warnings",
-)
 UNSAFE_RE = re.compile(r"\bunsafe\b\s*(\{|\(|fn\b|impl\b|extern\b|trait\b)")
 FORBID_RE = re.compile(r"^#!\[forbid\([^\]]*\bunsafe_code\b[^\]]*\)\]", re.M)
 LOCAL_CONFIG_RE = re.compile(r"(^|/)(\.?clippy\.toml|\.cargo/config(\.toml)?)$")
+ROOT_CARGO_CONFIG = ".cargo/config.toml"
+REMAP_FLAG = "--remap-path-prefix"
+NOT_PRODUCTION_DIRS = ("tests/", "benches/", "fuzz/", "examples/")
+WIDE_ITEM_RE = re.compile(r"\s*(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
 NATIVE_BUILD_DEPS = {"cc", "cmake", "bindgen", "pkg-config", "vcpkg"}
-RUST_TOKEN_RE = re.compile(
-    r"""
-    (?P<line>//[^\n]*)
-  | (?P<block>/\*)
-  | (?P<raw>\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes))
-  | (?P<string>[bc]?"(?:\\.|[^"\\])*")
-  | (?P<char>b?'(?:\\[^']*|[^'\\])')
-    """,
-    re.S | re.X,
-)
-
-
-def strip_rust(source: str) -> str:
-    """Remove comments and literal contents, keeping line breaks."""
-    out: list[str] = []
-    pos = 0
-    while True:
-        m = RUST_TOKEN_RE.search(source, pos)
-        if m is None:
-            out.append(source[pos:])
-            return "".join(out)
-        out.append(source[pos : m.start()])
-        end = m.end()
-        if m.lastgroup == "block":
-            depth = 1
-            while depth:
-                nxt = re.compile(r"/\*|\*/").search(source, end)
-                if nxt is None:
-                    end = len(source)
-                    break
-                depth += 1 if nxt.group() == "/*" else -1
-                end = nxt.end()
-        removed = source[m.start() : end]
-        out.append('""' if m.lastgroup in ("raw", "string", "char") else " ")
-        out.append("\n" * removed.count("\n"))
-        pos = end
-
-
-def inner_attributes(code: str):
-    """Top-level (column 0) inner attributes of stripped Rust source."""
-    for m in re.finditer(r"^#!\[", code, re.M):
-        depth = 0
-        for i in range(m.start() + 2, len(code)):
-            if code[i] == "[":
-                depth += 1
-            elif code[i] == "]":
-                depth -= 1
-                if depth == 0:
-                    yield " ".join(code[m.start() : i + 1].split())
-                    break
 
 
 class Rules:
@@ -141,11 +100,147 @@ def check_classification(files: list[str], rules: Rules, findings: list) -> None
         else:
             used.add(rule)
     for path, tier in rules.rules.items():
-        if not any((f.startswith(path) if path.endswith("/") else f == path) for f in files):
+        matched = any((f.startswith(path) if path.endswith("/") else f == path) for f in files)
+        if not matched and path not in OPTIONAL_RULES:
             findings.append(("CL005", f"rule matches no file: {path}"))
         for outer, outer_tier in rules.rules.items():
             if outer != path and outer.endswith("/") and path.startswith(outer) and TIERS[tier] > TIERS[outer_tier]:
                 findings.append(("CL004", f"{path} ({tier}) is lower than {outer} ({outer_tier})"))
+
+
+def check_min_tiers(files: list[str], rules: Rules, findings: list) -> None:
+    low: dict[tuple[str, str, str], str] = {}
+    for name in files:
+        rule, floor = rules.match(name), min_tier(name)
+        if rule and floor and TIERS[rules.rules[rule]] > TIERS[floor]:
+            low.setdefault((rule, rules.rules[rule], floor), name)
+    for (rule, tier, floor), name in low.items():
+        findings.append(("CL007", f"{rule} is {tier} but 27 §4 needs at least {floor}, e.g. {name}"))
+
+
+def level_of(spec) -> str | None:
+    return spec.get("level") if isinstance(spec, dict) else spec
+
+
+def allowed_in_table(lints: dict) -> list[str]:
+    """Deny-set lints that a [lints] table sets to allow."""
+    hits = []
+    for tool, table in lints.items():
+        if not isinstance(table, dict):
+            continue
+        for lint, spec in table.items():
+            full = lint if tool == "rust" else f"{tool}::{lint}"
+            if level_of(spec) == "allow" and full in DENY_SET:
+                hits.append(full)
+    return hits
+
+
+def check_workspace_floor(root: Path, files: list[str], workspace: dict, findings: list) -> None:
+    for (tool, lint), need in WORKSPACE_FLOOR.items():
+        have = level_of(workspace.get(tool, {}).get(lint))
+        if LEVELS.get(have, -1) < LEVELS[need]:
+            findings.append(("LW005", f"workspace {tool}::{lint} is {have!r}, floor is {need!r}"))
+    for lint in allowed_in_table(workspace):
+        findings.append(("LW005", f"[workspace.lints] allows {lint}"))
+
+    if "clippy.toml" not in files:
+        findings.append(("LW006", "root clippy.toml is missing"))
+        return
+    config = read_toml(root / "clippy.toml")
+    for kind, wanted in CLIPPY_FLOOR.items():
+        have = {e.get("path") if isinstance(e, dict) else e for e in config.get(kind, [])}
+        if missing := sorted(wanted - have):
+            findings.append(("LW006", f"clippy.toml {kind} lacks {len(missing)}: {', '.join(missing[:3])}"))
+
+
+def cargo_config_ok(config: dict) -> bool:
+    """Only --remap-path-prefix flags (IMPL-00 §4.1): anything else in this file
+    can switch lints off or change what gets compiled."""
+    tables = []
+    for key, value in config.items():
+        if key == "build":
+            tables.append(value)
+        elif key == "target" and isinstance(value, dict):
+            tables.extend(value.values())
+        else:
+            return False
+    for table in tables:
+        if not isinstance(table, dict) or not set(table) <= {"rustflags", "rustdocflags"}:
+            return False
+        for flags in table.values():
+            words = flags.split() if isinstance(flags, str) else flags
+            if not isinstance(words, list):
+                return False
+            value_next = False
+            for word in words:
+                if not isinstance(word, str):
+                    return False
+                if value_next:
+                    value_next = False
+                    if word.startswith("-") or "=" not in word:
+                        return False
+                elif word == REMAP_FLAG:
+                    value_next = True
+                elif not word.startswith(REMAP_FLAG + "="):
+                    return False
+    return True
+
+
+def target_paths(manifest: dict) -> list[str]:
+    """Custom [lib], [[bin]] and build-script paths, relative to the crate."""
+    targets = [manifest.get("lib", {})] + manifest.get("bin", [])
+    paths = [t["path"] for t in targets if "path" in t]
+    build = manifest.get("package", {}).get("build")
+    return paths + ([build] if isinstance(build, str) else [])
+
+
+def allow_allowed(path: str, lint: str, allow_listed: bool) -> bool:
+    if lint == "unsafe_code" and allow_listed:
+        return True
+    for site, lints in BAN_ALLOW_SITES.items():
+        here = path.startswith(site) if site.endswith("/") else path == site
+        if here and lint in lints:
+            return True
+    return False
+
+
+def is_wide(code: str, attrs: list, index: int) -> bool:
+    """Whether an attribute covers a whole crate, module, impl or trait."""
+    _start, end, inner, _text = attrs[index]
+    if inner:
+        return True
+    for start, next_end, _, _ in attrs[index + 1 :]:
+        if code[end:start].strip():
+            break
+        end = next_end
+    return WIDE_ITEM_RE.match(code, end) is not None
+
+
+def check_allows(crate: str, sources: dict[str, str], allow_listed: bool, findings: list) -> None:
+    """Module-wide or wider `allow`/`expect` of a deny-set lint in production code.
+
+    An attribute on a single function or statement passes: it is visible in the
+    diff it appears in and is left to review."""
+    test_files = test_only_files(sources)
+    for path, code in sources.items():
+        if path in test_files:
+            continue
+        regions, _ = test_regions(code)
+        attrs = attributes(code)
+        for index, (start, _end, _inner, attr) in enumerate(attrs):
+            if not is_wide(code, attrs, index):
+                continue
+            if any(a <= start < b for a, b in regions):
+                continue
+            if re.match(r"#!?\[cfg_attr\((test|all\(test,[^()]*\)),", attr):
+                continue
+            if not re.search(r"\b(allow|expect)\(", attr):
+                continue
+            for lint in DENY_SET:
+                if re.search(rf"(?<![\w:]){re.escape(lint)}(?![\w:])", attr):
+                    if not allow_allowed(path, lint, allow_listed):
+                        line = code.count("\n", 0, start) + 1
+                        findings.append(("LW004", f"{crate}: {path}:{line} allows {lint}"))
 
 
 def dependency_names(manifest: dict) -> set[str]:
@@ -173,8 +268,12 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
         allow[name] = entry
 
     for name in files:
-        if LOCAL_CONFIG_RE.search(name) and name != "clippy.toml":
+        if name == ROOT_CARGO_CONFIG:
+            if not cargo_config_ok(read_toml(root / name)):
+                findings.append(("LW001", f"{name} may only carry {REMAP_FLAG} flags"))
+        elif LOCAL_CONFIG_RE.search(name) and name != "clippy.toml":
             findings.append(("LW001", f"local lint or cargo configuration: {name}"))
+    check_workspace_floor(root, files, workspace, findings)
 
     forbid_all = workspace.get("rust", {}).get("unsafe_code") == "forbid"
     t0 = {c for c in crates if rules.rules.get(f"crates/{c}/") == "T0"}
@@ -192,22 +291,33 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
                 findings.append(("CL006", f"T2 crate {crate} depends on T0 crate {dep}"))
         lints = manifest.get("lints", {})
         inherits = lints.get("workspace") is True
+        for lint in allowed_in_table(lints):
+            findings.append(("LW004", f"{crate}: Cargo.toml allows {lint}"))
+        custom = []
+        for target in target_paths(manifest):
+            path = posixpath.normpath(prefix + target)
+            if path.startswith(prefix) and path in files:
+                custom.append(path)
+            else:
+                findings.append(("LW004", f"{crate}: target path is outside the crate or missing: {target}"))
         roots = [
             f
             for f in files
             if f in (prefix + "src/lib.rs", prefix + "src/main.rs", prefix + "build.rs")
             or (f.startswith(prefix + "src/bin/") and f.endswith(".rs"))
+            or f in custom
         ]
-        stripped = {f: strip_rust(read_text(root / f)) for f in files if f.startswith(prefix) and f.endswith(".rs")}
-
-        for f in roots:
-            for attr in inner_attributes(stripped[f]):
-                if attr.startswith("#![cfg_attr(test,"):
-                    continue
-                if re.search(r"\b(allow|expect)\s*\(", attr):
-                    for lint in PANIC_LINTS:
-                        if re.search(rf"(?<![\w:]){re.escape(lint)}(?![\w:])", attr):
-                            findings.append(("LW004", f"{f} allows {lint} crate-wide"))
+        stripped = {
+            f: strip_rust(read_text(root / f))
+            for f in files
+            if f.startswith(prefix) and (f.endswith(".rs") or f in custom)
+        }
+        production = {
+            f: code
+            for f, code in stripped.items()
+            if f in custom or not f.removeprefix(prefix).startswith(NOT_PRODUCTION_DIRS)
+        }
+        check_allows(crate, production, crate in allow, findings)
 
         if crate in allow:
             for tool, table in workspace.items():
@@ -216,7 +326,7 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
                     have = have.get("level") if isinstance(have, dict) else have
                     need = "deny" if (tool, lint) == ("rust", "unsafe_code") else level
                     need = need.get("level") if isinstance(need, dict) else need
-                    if LEVELS.get(have, -1) < LEVELS[need] and not inherits:
+                    if need != "allow" and LEVELS.get(have, -1) < LEVELS[need] and not inherits:
                         findings.append(("LW003", f"{crate}: {tool}::{lint} is {have!r}, needs {need!r}"))
             continue
 
@@ -245,6 +355,8 @@ def check_rule_of_2(root: Path, files: list[str], findings: list) -> None:
         seen.add(cid)
         if all(flags):
             findings.append(("R2001", f"{cid} combines untrusted input, unsafe language and high privilege"))
+        if flags[0] and flags[2] and comp.get("c_or_asm_linked") and not comp.get("open_issue"):
+            findings.append(("R2003", f"{cid} links C or assembly with no open_issue recorded"))
         for crate in comp.get("crates", []):
             if crate not in crates:
                 findings.append(("R2002", f"{cid} names unknown crate {crate}"))
@@ -293,11 +405,26 @@ def check(root: Path) -> list[tuple[str, str]]:
         raise LintError("no files found")
     rules = Rules(read_toml(root / "security/classification.toml"), findings)
     check_classification(files, rules, findings)
+    check_min_tiers(files, rules, findings)
     check_crates(root, files, rules, findings)
     check_rule_of_2(root, files, findings)
     check_native(root, findings)
     check_proof_tcb(root, findings)
     return findings
+
+
+def floor_clippy_toml() -> str:
+    return "".join(
+        f"{kind} = [{', '.join(repr(p) for p in sorted(paths))}]\n" for kind, paths in CLIPPY_FLOOR.items()
+    )
+
+
+def check_fixture(root: Path, fixture: dict) -> list[tuple[str, str]]:
+    """Fixtures get a clippy.toml that meets the floor unless they ship one."""
+    config = root / "clippy.toml"
+    if not fixture.get("no_clippy") and not config.exists():
+        config.write_text(floor_clippy_toml(), encoding="utf-8")
+    return check(root)
 
 
 def main(argv: list[str]) -> int:
@@ -308,7 +435,7 @@ def main(argv: list[str]) -> int:
     try:
         if args.self_test:
             here = Path(__file__).resolve().parent / "fixtures" / "classification"
-            return run_fixtures(here, lambda root, _fixture: check(root))
+            return run_fixtures(here, check_fixture)
         findings = check(args.root.resolve())
     except (LintError, KeyError, TypeError, AttributeError) as exc:
         print(f"classification-lint: cannot run: {exc}", file=sys.stderr)

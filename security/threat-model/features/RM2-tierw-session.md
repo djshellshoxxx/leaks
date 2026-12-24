@@ -86,7 +86,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | session idle and absolute timers (RAM) | no, not stored | no | no | no | AT-076 |
 | login response floor | yes: a response slower than the floor can differ by outcome | no | no | no | AT-042 |
-| rate-limit buckets per circuit (RAM) | no | yes for one circuit within 10 minutes, not across circuits | no | no | AT-042 |
+| rate-limit buckets per circuit (RAM) | no | no across visits: keyed by an HMAC of the circuit id under a per-process key, dropped after 10 idle minutes (`crates/candor-intake-web/src/ratelimit.rs#CIRCUIT_IDLE`), never stored | no | no | ST-079 |
 | response size class | yes: class differs between pages | no, pages are not tied to identity on the wire | no | no | AT-046 |
 | COI ticks in the draft form | no | no | no | yes if echoed or logged; none found in web code | AT-082 |
 

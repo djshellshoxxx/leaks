@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A lock file travels with covered code.
+expect = []
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["crates/candor-x/src/lib.rs", "Cargo.lock", "Cargo.toml"]

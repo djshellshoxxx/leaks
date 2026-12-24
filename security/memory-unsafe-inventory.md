@@ -22,7 +22,7 @@ builds C code, or whose name ends in `-sys`, is missing from this section.
 
 | Crate | In the Linux x86_64 build graph | Notes | Exit plan |
 |---|---|---|---|
-| `blake3` 1.8.2 | yes, via candor-core and candor-safefs | `build.rs` uses `cc` to compile C and assembly SIMD (`default-features = false` does not set `pure`). Compression routines only, no parser. Processes attacker-chosen bytes when hashing evidence. | Decide with a Crypto Reviewer whether to enable the `pure` feature. |
+| `blake3` 1.8.2 | yes, via candor-core and candor-safefs | `build.rs` uses `cc` to compile C and assembly SIMD (`default-features = false` does not set `pure`). Compression routines only, no parser. Processes attacker-chosen bytes when hashing evidence, including in the sealer, which holds source private keys (`rule-of-2.toml` open issue). | Decide with a Crypto Reviewer whether to enable the `pure` feature. |
 | `libz-rs-sys` 0.5.5 | yes, via candor-safefs | Rust (zlib-rs) behind a C-style ABI; no C is compiled. Decompresses hostile archives. | none needed |
 | `linux-raw-sys` 0.11.0 | yes, via rustix | generated kernel ABI definitions | none |
 | `libsqlite3-sys` 0.37.0 | no (optional dependency of sqlx that is not enabled) | must stay disabled: it would compile or link C | keep feature off |

@@ -12,7 +12,7 @@ journal settings, config check. Configuration only; nothing here was tested on a
 running intake host, and the service binaries the units name do not exist.
 
 - Onion service: `deploy/intake/torrc#HiddenServicePoWDefensesEnabled`, `deploy/intake/systemd/tor@candor-intake.service`
-- Firewall: `deploy/intake/nftables.conf`
+- Firewall: `deploy/intake/nftables.conf#counter input_dropped`
 - Keys: `deploy/intake/secret-placement.toml`
 - Checks: `deploy/tools/config-check.sh`, `deploy/tools/check-placement.sh`, `deploy/tests/validate.sh`, `crates/candor-safe-read/src/lib.rs`
 - Deviations: `deploy/SPEC-NOTES.md`
@@ -90,7 +90,7 @@ flowchart LR
 | Value (time, count or membership) | (i) timing correlation | (ii) intersection over visits | (iii) differencing | (iv) COI exclusion inference | Test |
 |---|---|---|---|---|---|
 | direct journal or syslog writes by a service (volatile, 24 h) | yes if a write is caused by a source; journald stamps to the microsecond | no | no | no | AT-040 |
-| nftables counters, if enabled | yes: traffic counts per interface | yes over time | yes | no | AT-080 |
+| nftables named drop counters (`input_dropped`, `output_dropped`, `forward_dropped`; always on) | no: they count dropped packets, not accepted source traffic | no | no: the design reads them as a boolean since the last check; root can read the raw counts | no | AT-080 |
 | monitor health samples | yes: load changes follow submissions | yes over time | yes across sample windows | no | AT-080 |
 | onion descriptor publication | no, set by tor | no | no | no | AT-058 |
 

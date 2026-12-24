@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Root clippy.toml emptied.
+expect = ["LW006"]
+messages = ['disallowed-macros lacks', 'disallowed-methods lacks', 'disallowed-types lacks']
+extends = "good.toml"
+
+[files]
+"clippy.toml" = '''
+msrv = "1.94"
+'''

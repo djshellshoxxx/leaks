@@ -124,6 +124,12 @@ component = "C-31"
 reason = "build and release workflows"
 
 [[rule]]
+path = ".cargo/"
+tier = "T1"
+component = "C-31"
+reason = "checked-in build flags (IMPL-00 §4.1); none yet"
+
+[[rule]]
 path = "scripts/"
 tier = "T1"
 component = "C-31"

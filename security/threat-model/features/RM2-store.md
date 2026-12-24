@@ -39,7 +39,7 @@ flowchart LR
 | Element | S | T | R | I | D | E |
 |---|---|---|---|---|---|---|
 | IPC peers | role by peer uid | binary protocol with strict bounds | none | replies and ciphertext only | per-role connection caps | web role has read ops only |
-| PostgreSQL | role passwords or peer auth from deploy config | grants and triggers stop delete and rewind | none | dates only | disk full | maintenance role can drop the database |
+| PostgreSQL | role passwords or peer auth from deploy config | grants and triggers stop delete and rewind of `intake_meta` and `deletion_list` only; the app role can update and delete envelopes and replies | none | dates only | disk full | maintenance role can drop the database |
 | Blob hand-over | sealer uid checked | hashes checked before commit | none | bucketed ciphertext | in-flight and size caps | sealed descriptor only |
 | Deletion list | K31 signature | hash chain | signed record of deletions | keyed hashes only | restore-pending blocks service | app role can clear restore-pending |
 
@@ -60,6 +60,7 @@ flowchart LR
 | THR-134 | uniform rewrite at slots | xid order visible between rewrites |
 | THR-135 | fetch-all, no per-mailbox read record | PostgreSQL statistics settings must be applied by deploy |
 | THR-101 | unique group digest per stored envelope (`crates/candor-intake-store/migrations/0001_intake_schema.sql#group_sha256`) | replay after the row is removed |
+| THR-020 | none against the store process itself: the schema grants `candor_istore` DELETE on `envelope`, `envelope_part`, `reply` and `source_account` (`crates/candor-intake-store/migrations/0001_intake_schema.sql#GRANT SELECT, INSERT, UPDATE, DELETE ON`) and no trigger guards them | a compromised store process, or anyone holding that role, can delete or alter envelopes before import and replies before they are read; nothing in this repository detects it |
 | THR-042 | none in this crate | backup and restore not built |
 | THR-130 | crypto-erasure is the control for copies | hypervisor snapshots defeat row deletion |
 
@@ -96,7 +97,7 @@ S13, S17.
 
 ## 7. Abuse cases
 - Malicious insider with database access (THR-018): copies rows repeatedly to watch for change. Learns day-level activity and reply changes.
-- Accused insider (THR-019, THR-020): deletes envelopes before import. Triggers and grants block the app roles; the maintenance role and root can.
+- Accused insider (THR-019, THR-020): deletes envelopes before import. The database does not block this for the app role: `candor_istore` can delete and update envelopes, parts, replies and accounts, so control of the store process or its credential is enough to suppress a report. Root can too. The maintenance role `candor_intake_maint` has no grant on those tables; as database owner it can destroy the whole database, not single rows.
 - Compromised web process: can read what the web role can; cannot commit envelopes or call relay operations.
 - Malicious server (ADR-027): can withhold replies from one source; not detectable by a Tier W source.
 
@@ -111,6 +112,7 @@ Existing: `crates/candor-intake-store/tests/staged.rs#staged_wrong_peer_uid_refu
 Missing: relay endpoint tests (RL-01 to RL-12), AT-081, AT-091, a CI job that fails when the PostgreSQL tests are skipped.
 
 ## 9. Residual risks
+- Gap: report suppression. A compromised store process can delete envelopes and replies without trace. No delete guard or completeness check exists between intake and core.
 - A root or database administrator can watch the intake over time.
 - The in-memory store's dummy objects lack the real header format; a production daemon must supply real-format dummies.
 - Deleting rows does not remove copies made by the infrastructure.

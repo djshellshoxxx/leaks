@@ -9,14 +9,18 @@ Scope-Paths: crates/candor-relay/
 ## 0. Scope and state
 The core side pulls sealed batches from the intake and pushes sealed replies.
 Built: validation of hostile import metadata, backpressure thresholds, schedule
-predicates, request signature verification and a reference firewall policy. Not
-built: TLS, transport, the intake export endpoint, the import engine, counter
-persistence.
+predicates, request signature verification, a reference firewall policy, the
+intake side of the request counter (stored, and a trigger forbids a decrease)
+and case-database import staging. Not built: TLS, transport, the intake export
+endpoint, the import engine, core-side counter persistence. Nothing calls the
+intake counter or the staging function over a network yet.
 
 - Rules: `crates/candor-relay/src/lib.rs#ImportValidator`, `crates/candor-relay/src/lib.rs#RelayGuard`
 - Request auth: `crates/candor-relay/src/auth.rs#request_signing_message`
 - Firewall: `crates/candor-relay/policy/core-relay.nft`, `deploy/intake/nftables.conf`
 - Intake side refusal: `crates/candor-intake-store/src/proto/mod.rs`
+- Intake counter: `crates/candor-intake-store/src/pg.rs#accept_relay_counter`, `crates/candor-intake-store/migrations/0001_intake_schema.sql#relay_req_counter`
+- Import staging and dedupe: `crates/candor-case-db/src/repo/import.rs#pub async fn stage`, `crates/candor-case-db/migrations/0001_case_schema.sql#UNIQUE (tenant_id, header_digest)`
 
 ## 1. Data flow
 ```mermaid
@@ -37,7 +41,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | Relay client | Ed25519 request signature | signature covers method, path, body hash, counter | strictly increasing counter | holds relay key | intake outage stops imports | no inbound connections accepted |
 | Intake responses | TLS pinning not built | every length and count bounded before import | none | ciphertext only | backpressure on pending count and disk | hostile intake must not gain core access |
-| Counter store | n/a | rollback allows replay | adapter duty | n/a | exhausted counter fails closed | n/a |
+| Counter store | n/a | rollback allows replay; the intake database refuses a decrease, the core side is adapter duty | n/a | n/a | exhausted counter fails closed | n/a |
 
 ## 3. LINDDUN per data flow
 | Flow | Linkability | Identifiability | Non-repudiation | Detectability | Disclosure | Unawareness | Non-compliance |
@@ -48,7 +52,7 @@ flowchart LR
 ## 4. Threat mapping
 | Threat | Control in code | Gap |
 |---|---|---|
-| THR-101 | counter and signature; channel and epoch checks | no import engine, so dedupe happens in `crates/candor-case/src/service.rs` only |
+| THR-101 | counter and signature; channel and epoch checks; case database unique `header_digest`, staging skips a known digest; the in-memory case service dedupes too | no import engine calls staging; digests are nulled after a later slot (`crates/candor-case-db/src/repo/import.rs#null_old_digests`), so this check does not catch a later replay |
 | THR-011 | `RelaySchedule` slot predicates | nothing calls them; no lower bound on configured slot interval |
 | THR-014 | hostile metadata validated before use | parsers for headers are in candor-core, transport parsing absent |
 | THR-032 | backpressure above 50,000 pending or under 10 percent free | a compromised intake can fill its allowed quota |

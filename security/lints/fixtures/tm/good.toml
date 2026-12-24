@@ -48,7 +48,7 @@ a
 
 Status: APPROVED
 Feature-Id: demo
-Approvals: Security Lead: fixture-lead 2026-01-01
+Approvals: Security Lead: fixture-lead 2026-01-01; Anonymity Reviewer: fixture-anon 2026-01-01
 Scope-Paths: crates/candor-x/
 
 ## 0. Scope and state

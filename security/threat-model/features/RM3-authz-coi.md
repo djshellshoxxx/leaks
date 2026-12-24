@@ -10,8 +10,9 @@ Scope-Paths: crates/candor-authz/ crates/candor-case/ crates/candor-auth/ crates
 Who may act on a case, with conflict-of-interest (COI) exclusion winning over
 every grant. State in code is uneven:
 
-- Policy decision point: `crates/candor-authz/src/pdp.rs#validate_key_wraps`
-- Older engines still exported from `crates/candor-authz/src/lib.rs#authorize_case`; `crates/candor-case/src/service.rs` uses them, not the PDP.
+- Policy decision point: `crates/candor-authz/src/pdp.rs#pub fn authorize(`, with wrap validation in `crates/candor-authz/src/pdp.rs#validate_key_wraps`
+- Legacy engine still exported: `crates/candor-authz/src/lib.rs#pub const fn authorize(` (optional break-glass grant, a single `coi_user`). The case service core imports it and calls it in `assign_investigator` and `open_case` (`crates/candor-case/src/service.rs#use candor_authz::{`), not the PDP.
+- `crates/candor-authz/src/lib.rs#pub fn authorize_case(` is a thin adapter onto the PDP, not the legacy engine. `crates/candor-case/src/lib.rs` re-exports the PDP for route handlers that do not exist yet.
 - `crates/candor-authz/src/coi.rs`, `crates/candor-authz/src/model.rs`, `crates/candor-authz/src/policy.rs` and `crates/candor-authz/src/ids.rs` are not declared as modules, so they are not compiled or tested.
 - Sessions: `crates/candor-authz/src/session.rs`, `crates/candor-auth/src/lib.rs`. No login, WebAuthn or route layer exists.
 - Database enforcement: `crates/candor-case-db/migrations/0001_case_schema.sql#coi_tag_present`, `crates/candor-case-db/src/repo/case.rs#check_tags`
@@ -47,7 +48,7 @@ flowchart LR
 | Threat | Control in code | Gap |
 |---|---|---|
 | THR-021 | deny by default, tenant check before role, RLS | no `Authorized` type forces a decision before data access; obligations returned but enforced nowhere |
-| THR-019 | COI deny wins over lead and every role | legacy engine lets an approved break-glass open any same-tenant case unless COI applies |
+| THR-019 | COI deny wins over lead and every role | the legacy `authorize` lets an approved, unexpired break-glass grant open any same-tenant case for an investigator unless `coi_user` matches; `candor-case` passes no grant |
 | THR-020 | wrap validation rejects excluded users | applies only when a service calls it |
 | THR-018 | admin audience never reaches case actions | database maintenance role can bypass application checks |
 | THR-110 | blinded tags, padded to groups of 8 | error or timing differences in a future API could reveal exclusion |
@@ -100,6 +101,6 @@ Existing: `crates/candor-authz/tests/pdp_contract.rs#st_069_coi_denies_even_the_
 Missing: AT-082, AT-084, ST-060 over a route registry, ST-068 against a running API.
 
 ## 9. Residual risks
-- Until one engine remains, a fix in the PDP does not protect callers of the older functions.
+- Until one engine remains, a fix in the PDP does not protect callers of the legacy `authorize`, including the case service core.
 - A member can infer exclusion from who does not respond; no software control removes this.
 - A database administrator can read and change membership rows.

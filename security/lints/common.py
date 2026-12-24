@@ -69,7 +69,8 @@ def materialize(files: dict[str, str], into: Path) -> None:
 
 def load_fixture(path: Path) -> dict:
     """Read a fixture. `extends` names a sibling whose files are the base;
-    `files` override them and `remove` drops some."""
+    `files` override them, `remove` drops some and `replace` edits one
+    occurrence of `old` in `file` (it must be there exactly once)."""
     fixture = read_toml(path)
     files: dict[str, str] = {}
     if base := fixture.get("extends"):
@@ -77,12 +78,19 @@ def load_fixture(path: Path) -> dict:
     files.update(fixture.get("files", {}))
     for name in fixture.get("remove", []):
         del files[name]
+    for edit in fixture.get("replace", []):
+        name, old = edit["file"], edit["old"]
+        if files.get(name, "").count(old) != 1:
+            raise LintError(f"{path.name}: {old!r} is not in {name} exactly once")
+        files[name] = files[name].replace(old, edit["new"])
     fixture["files"] = files
     return fixture
 
 
 def run_fixtures(fixture_dir: Path, check) -> int:
-    """Self-test: each fixture is a virtual tree plus the exact finding codes.
+    """Self-test: each fixture is a virtual tree plus the exact finding codes,
+    and optionally `messages`: text that some finding must contain, so that a
+    fixture proves one particular check and not only its code.
 
     `check(root, fixture)` returns a list of (code, message). A fixture with an
     empty `expect` list must pass. The set of fixtures must include at least one
@@ -100,9 +108,10 @@ def run_fixtures(fixture_dir: Path, check) -> int:
             materialize(fixture["files"], Path(tmp))
             findings = check(Path(tmp), fixture)
         got = sorted({code for code, _ in findings})
-        if got != expect:
+        missing = [t for t in fixture.get("messages", []) if not any(t in m for _, m in findings)]
+        if got != expect or missing:
             failures += 1
-            print(f"self-test FAIL {path.name}: expected {expect}, got {got}")
+            print(f"self-test FAIL {path.name}: expected {expect}, got {got}, missing {missing}")
             for code, message in findings:
                 print(f"  {code} {message}")
     if not (seen_pass and seen_fail):

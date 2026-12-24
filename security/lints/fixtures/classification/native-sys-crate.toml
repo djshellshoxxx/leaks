@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A -sys crate with no cc dependency is still native.
+expect = ["MU001"]
+messages = ['foo-sys']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.lock"
+old = '''
+[[package]]
+name = "cc"
+'''
+new = '''
+[[package]]
+name = "foo-sys"
+version = "1.0.0"
+[[package]]
+name = "cc"
+'''

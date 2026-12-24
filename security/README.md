@@ -27,13 +27,26 @@ python3 security/lints/classification_lint.py --self-test
 python3 security/lints/tm_lint.py
 python3 security/lints/tm_lint.py --self-test
 python3 security/lints/tm_lint.py --pr-body body.txt --changed changed.txt
+python3 security/lints/test_grounding.py
 ```
 
 The last form is the `tm-link` rule. It rejects links to unapproved drafts
 unless `--allow-draft` is given. Today every model is a draft.
 
+`test_grounding.py` pins statements in the models and policy tables to the code
+they describe, so a later change on either side is noticed.
+
 Exit status is 0 (clean), 1 (findings) or 2 (could not run). Each lint has
 passing and seeded failing fixtures in `lints/fixtures/`.
+
+`lints/floor.py` holds what a checked tree cannot lower: minimum tiers (27 §4),
+the current workspace lint levels, the `clippy.toml` bans and the deny set.
+CI must run the lints from the base branch, so a pull request cannot edit the
+check that judges it.
+
+Limits of the text checks: an `allow` on a single function or statement passes
+and is left to review; macro expansion, `include!` and `#[path]` are not
+followed.
 
 ## Changing things
 
@@ -44,6 +57,16 @@ passing and seeded failing fixtures in `lints/fixtures/`.
 ## Not done yet
 
 - The lints are not wired into CI or the Makefile.
+- RM0-12 is partial. There are no seeded-violation clippy fixtures
+  (`tools/lint-fixtures/`, ST-007), so nothing shows that each ban actually fires.
+- `[workspace.lints]` is below IMPL-00 §4.2 and 27 §12.2: `indexing_slicing` and
+  `arithmetic_side_effects` are `warn` (CI's `-D warnings` makes them errors
+  there only), and `todo`, `unimplemented`, `unreachable`, `string_slice`,
+  `cast_possible_truncation` and most other §4.2 lints are not set. The floor
+  keeps the current levels; it does not meet the spec.
+- Rule of 2: BLAKE3's C and assembly run over outside bytes inside the sealer,
+  which holds source private keys. `rule-of-2.toml` records this as an open
+  issue, pending the `pure` feature or a Security Lead decision.
 - `asvs-map.csv` and `semgrep/` rules are missing. ASVS IDs must be copied from the official 5.0.0 release, which was not checked.
 - No `cargo geiger` baseline and no `ldd`/`nm` check (no sealer binary exists).
 - Route-registry lint (part of ST-004) does not exist.

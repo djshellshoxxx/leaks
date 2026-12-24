@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An emphasised yes still needs a test.
+expect = ["TM005"]
+messages = ["has a 'yes' without a test"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| count | yes: at day grain | no | no | no | AT-040 |'''
+new = '''
+| count | **yes**: at day grain | no | no | no | - |'''

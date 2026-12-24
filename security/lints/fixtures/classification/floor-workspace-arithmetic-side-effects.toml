@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workspace drops arithmetic_side_effects.
+expect = ["LW005"]
+messages = ['workspace clippy::arithmetic_side_effects is']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+arithmetic_side_effects = "warn"
+'''
+new = '''
+'''

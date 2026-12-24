@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Indented inner allow in a crate root.
+expect = ["LW004"]
+messages = ['lib.rs:1 allows clippy::unwrap_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+    #![allow(clippy::unwrap_used)]
+'''

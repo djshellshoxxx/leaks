@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The template is not a model.
+expect = ["TL003"]
+messages = ["not a feature threat model"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/TEMPLATE.md
+'''
+changed = ["crates/candor-x/src/lib.rs"]
+allow_draft = true
+
+[files]
+"security/threat-model/features/TEMPLATE.md" = '''
+# T (DRAFT, NOT APPROVED)
+
+Status: DRAFT - NOT APPROVED
+
+## 0. a
+## 1. a
+## 2. a
+## 3. a
+## 4. a
+## 5. a
+## 5a. a
+## 6. a
+## 7. a
+## 8. a
+## 9. a
+'''

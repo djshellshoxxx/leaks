@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Inner allow at the top of a submodule.
+expect = ["LW004"]
+messages = ['inner.rs:1 allows clippy::indexing_slicing']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/inner.rs" = '''
+#![allow(clippy::indexing_slicing)]
+pub fn g() {}
+'''
