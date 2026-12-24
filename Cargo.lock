@@ -270,6 +270,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "candor-desk-keystore"
+version = "0.1.0"
+dependencies = [
+ "candor-core",
+ "proptest",
+ "rustix",
+ "zeroize",
+]
+
+[[package]]
 name = "candor-ekv"
 version = "0.1.0"
 dependencies = [
