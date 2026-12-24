@@ -22,6 +22,9 @@ criteria = "safe-to-deploy"
 [policy.candor-authz]
 criteria = "safe-to-deploy"
 
+[policy.candor-backup]
+criteria = "safe-to-deploy"
+
 [policy.candor-case]
 criteria = "safe-to-deploy"
 
