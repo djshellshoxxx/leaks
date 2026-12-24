@@ -46,6 +46,9 @@ criteria = "safe-to-deploy"
 [policy.candor-intake-web]
 criteria = "safe-to-deploy"
 
+[policy.candor-limits]
+criteria = "safe-to-deploy"
+
 [policy.candor-log]
 criteria = "safe-to-deploy"
 
@@ -1318,6 +1321,3 @@ notes = "not yet audited; expires 2027-03-30 (28 §5.2)"
 version = "1.0.23"
 criteria = "safe-to-deploy"
 notes = "not yet audited; expires 2027-03-30 (28 §5.2)"
-
-[policy.candor-limits]
-criteria = "safe-to-deploy"
