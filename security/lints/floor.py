@@ -11,14 +11,15 @@ CI must run the lints from the base branch, not from the pull request.
 
 from __future__ import annotations
 
-_T0_CRATES = ("core", "sealer", "safefs", "memlock", "ekv")
+_T0_CRATES = ("core", "sealer", "safefs", "memlock", "ekv", "backup", "desk-keystore")
 _T1_CRATES = (
     "auth", "authz", "case", "case-db", "intake-store", "intake-web", "log",
     "notify", "relay", "retention", "safe-read", "source-ui", "worker",
+    "i18n-lint", "limits", "support",
 )
 _T1_PATHS = (
     ".cargo/", ".github/", "deploy/", "scripts/", "security/", "supply-chain/",
-    "threat-model/", "tools/", "Cargo.lock", "Cargo.toml", "Makefile",
+    "protocol/", "threat-model/", "tools/", "Cargo.lock", "Cargo.toml", "Makefile",
     "clippy.toml", "deny.toml", "rust-toolchain.toml",
 )
 

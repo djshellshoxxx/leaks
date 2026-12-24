@@ -39,7 +39,7 @@ crate at the locked version. This is a text count, **not** `cargo geiger`
 
 | Crate | Lines | Why it matters |
 |---|---|---|
-| rustix | 1648 | system calls in safefs, store, web, sealer, memlock |
+| rustix | 1648 | system calls in safefs, store, web, sealer, memlock, desk keystore |
 | linux-raw-sys | 6201 | ABI constants and structs |
 | tokio | 835 | async runtime in every service |
 | libc | 675 | FFI declarations |

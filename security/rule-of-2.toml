@@ -117,12 +117,12 @@ evidence = "27 §9: the webview process must hold no keys; isolation pattern and
 [[component]]
 id = "C-15-core"
 name = "Candor Desk native core"
-crates = []
-status = "not built (design requirement)"
+crates = ["candor-desk-keystore"]
+status = "keystore library only; no Desk binary or IPC (rest is a design requirement)"
 untrusted_input = true
 memory_unsafe = false
 high_privilege = true
-evidence = "holds member private keys; must not link C/C++ parsers; documents open only in C-17"
+evidence = "crates/candor-desk-keystore/src/format.rs (hostile keystore file), keystore/mod.rs (holds member private keys), hardening.rs; must not link C/C++ parsers; documents open only in C-17"
 c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
 open_issue = "BLAKE3 C/assembly processes outside bytes in a high-privilege component. Under a strict reading of IMP-STD-024 this is all three properties. Enable the blake3 pure feature or get a Security Lead decision."
 
@@ -186,3 +186,49 @@ memory_unsafe = false
 high_privilege = false
 evidence = "crates/candor-safefs/src/archive/ (hostile archives, Rust decoders)"
 c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+
+[[component]]
+id = "C-27"
+name = "Backup producer and restore engine"
+crates = ["candor-backup"]
+status = "library; no agent, store adapter or database adapter"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-backup/src/restore.rs, structural.rs, codec.rs (parse a possibly hostile store), producer.rs and anchor.rs (signing keys), recipient.rs (backup private key at restore). Restore targets (PostgreSQL) are not built and must be assessed with their adapters"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+open_issue = "BLAKE3 C/assembly runs over backed-up content in a component that holds signing keys and, at restore, the backup private key. Under a strict reading of IMP-STD-024 this is all three properties. Enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
+id = "support-bundle"
+name = "Support bundle builder"
+crates = ["candor-support"]
+status = "library; candorctl and Desk callers not built"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-support/src/builder.rs, scan.rs (log events and configuration values), container.rs (bundle parser). Counted high privilege, the stricter reading: it runs unsandboxed for an operator who can read host logs and configuration; it holds no long-term key"
+c_or_asm_linked = ["blake3 (linked through candor-core; this crate calls SHA-256 and HMAC, not BLAKE3)"]
+open_issue = "Links BLAKE3 C/assembly in a component counted high privilege. No call path to BLAKE3 over outside bytes is known; it was not traced or checked on a binary. Enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
+id = "i18n-lint"
+name = "Translation lint and approval gate"
+crates = ["candor-i18n-lint"]
+status = "binary; not wired into CI"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-i18n-lint/src/input.rs (bounded reads, symlinks refused), catalog.rs, manifest.rs. Counted high privilege, the stricter reading: nothing sandboxes it on a developer or release host; it holds no keys"
+c_or_asm_linked = ["blake3 (linked through candor-core; this crate calls SHA-256, not BLAKE3)"]
+open_issue = "Links BLAKE3 C/assembly in a component counted high privilege. No call path to BLAKE3 over outside bytes is known; it was not traced or checked on a binary. Sandbox the gate, enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
+id = "limits"
+name = "Limits and timing constants"
+crates = ["candor-limits"]
+status = "library of compile-time constants; no crate depends on it yet"
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-limits/src/lib.rs, generated.rs (from tools/constants.json, a repository file); no input parsing at run time"

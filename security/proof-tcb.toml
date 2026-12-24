@@ -5,14 +5,15 @@
 # Status: engineering draft from upstream READMEs and source at the locked
 # versions. Not signed off by a Crypto Reviewer (role unstaffed). "admitted" is
 # the default; a "verified" entry needs a named upstream proof and its scope.
-# No formal model of the Candor protocol exists yet (ST-030 open).
+# Symbolic protocol models exist in protocol/ (ST-030 still open). They assume ideal
+# primitives and model no dependency's code, so "modelled" below stays "none".
 # Older versions of getrandom, rand_chacha and rand_core are in Cargo.lock for
 # test-only dependencies and are not in the normal x86_64 Linux build graph.
 
 schema = 1
 
 [candor]
-protocol_model = "none (ST-030: Tamarin/ProVerif models not written)"
+protocol_model = "partial: ProVerif 2.05 symbolic models in protocol/ (v1, AI-assisted, no external review, not in CI). ST-030 open: findings R2, R3, R5, D2 and the 04 §22.1 lemmas not covered, see protocol/README.md"
 ci_arches_tested = ["x86_64 (native)"]
 ci_arches_missing = ["aarch64 native", "x86_64-v3 matrix", "forced-portable"]
 
@@ -82,7 +83,7 @@ arch_fallbacks = "x86/x86_64 AVX2/SSE2 and aarch64 NEON selected by cpufeatures,
 [[dep]]
 name = "sha2"
 version = "0.10.9 and 0.11.0"
-used_for = "hashing, HKDF, HMAC"
+used_for = "hashing, HKDF, HMAC; candor-support also calls it directly, not through candor-core"
 verified = "none"
 modelled = "none"
 admitted = "hardware backends (SHA-NI, ARMv8) use unsafe intrinsics"
@@ -127,7 +128,7 @@ arch_fallbacks = "inherits sha2"
 [[dep]]
 name = "hmac"
 version = "0.13.0"
-used_for = "MACs and tokens"
+used_for = "MACs and tokens; candor-support also calls it directly for value hashes, not through candor-core"
 verified = "none"
 modelled = "none"
 admitted = "whole crate"

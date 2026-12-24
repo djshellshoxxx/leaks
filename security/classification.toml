@@ -40,6 +40,42 @@ component = "hardening"
 reason = "only crate allowed to use unsafe (27 §12.1)"
 
 [[rule]]
+path = "crates/candor-backup/"
+tier = "T0"
+component = "C-27"
+reason = "backup format, key wrapping, signing keys, restore; decrypts backed-up server data"
+
+[[rule]]
+path = "crates/candor-desk-keystore/"
+tier = "T0"
+component = "C-15"
+reason = "key generation, wrapping, storage and wiping (27 §4: key parts of C-15)"
+
+[[rule]]
+path = "crates/candor-support/"
+tier = "T0"
+component = "support-bundle"
+reason = "per-bundle key from the RNG, direct HMAC/SHA-256 calls, encryption to a recipient, scrubbing; judgement call, stricter of T0/T1"
+
+[[rule]]
+path = "crates/candor-limits/"
+tier = "T0"
+component = "limits"
+reason = "source KDF cost and padding constants; no crate depends on it yet; judgement call, stricter of T0/T1"
+
+[[rule]]
+path = "crates/candor-i18n-lint/"
+tier = "T1"
+component = "C-31"
+reason = "release gate over untrusted translations of source safety text"
+
+[[rule]]
+path = "protocol/"
+tier = "T0"
+component = "formal-models"
+reason = "evidence for the T0 protocol: models, expected results, runner; judgement call, 27 §4 does not name it"
+
+[[rule]]
 path = "crates/candor-auth/"
 tier = "T1"
 component = "C-21"

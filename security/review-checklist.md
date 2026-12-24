@@ -36,7 +36,7 @@ never an independent audit.
 - [ ] No secret-dependent branch or index.
 - [ ] Zeroization on every exit path.
 - [ ] KAT, Wycheproof or property tests updated (ST-020 to ST-025).
-- [ ] Formal model updated if the message flow changed (ST-030; no model exists yet).
+- [ ] Formal model updated if the message flow changed (ST-030; partial v1 models in `protocol/`, not in CI: run `protocol/run.sh`).
 - [ ] No downgrade path.
 - [ ] No unreviewed patch to a vendored crypto crate.
 - [ ] `proof-tcb.toml` updated for any crypto dependency change.
