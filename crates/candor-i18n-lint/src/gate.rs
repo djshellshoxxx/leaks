@@ -28,14 +28,15 @@ pub(crate) fn evaluate(
     if source_broken || report.has_at_least(Severity::Error) {
         reasons.push(Reason::LintErrors);
     }
-    for (key, entry) in source.entries.iter().filter(|(k, _)| !k.starts_with('-')) {
+    for key in source.entries.keys().filter(|k| !k.starts_with('-')) {
         total = total.saturating_add(1);
+        let review = source.review(key);
         let translation = translated.entries.get(key);
         let approval = approvals.get(key);
         let state = translation.map(|_| {
             verify(
                 approval,
-                entry.class,
+                review,
                 &source_hash(source, key),
                 &translation_hash(locale, translated, key),
             )
@@ -43,7 +44,7 @@ pub(crate) fn evaluate(
         if translation.is_some() {
             present = present.saturating_add(1);
         }
-        match (entry.class, state) {
+        match (review.class, state) {
             (Class::Tier0, None) => reasons.push(Reason::Tier0Missing(key.clone())),
             (Class::Tier0, Some(Err(why))) => {
                 reasons.push(Reason::Tier0NotApproved(key.clone(), why));

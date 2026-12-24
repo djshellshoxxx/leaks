@@ -14,7 +14,7 @@ use crate::chars::{
     is_compatibility_lookalike, is_invisible, is_rtl, script, skeleton,
 };
 use crate::detect::{Artifacts, Kind, artifacts};
-use crate::render::{PLACEHOLDER, Ref, RenderError, Rendered, expand};
+use crate::render::{Expansion, PLACEHOLDER, Ref, RenderError, Rendered, expand};
 use crate::report::{Report, Severity};
 use crate::{gate, manifest};
 
@@ -71,7 +71,7 @@ fn render(
     catalog: &Catalog,
     pattern: &ast::Pattern<String>,
     report: &mut Report,
-) -> Option<Vec<Rendered>> {
+) -> Option<Expansion> {
     match expand(catalog, pattern) {
         Ok(r) => Some(r),
         Err(RenderError::TooComplex) => {
@@ -102,11 +102,12 @@ fn check_source(locale: &str, english: &Catalog, report: &mut Report) {
     }
     for (key, entry) in &english.entries {
         for pattern in parts(entry).values() {
-            for r in render(locale, key, english, pattern, report)
-                .iter()
-                .flatten()
-            {
-                characters(locale, key, &r.text, report);
+            let Some(expansion) = render(locale, key, english, pattern, report) else {
+                continue;
+            };
+            let renders = expansion.renders.iter().map(|r| &r.text);
+            for text in renders.chain(&expansion.arguments) {
+                characters(locale, key, text, report);
             }
         }
     }
@@ -118,12 +119,13 @@ fn check_locale(locale: &str, english: &Catalog, translated: &Catalog, report: &
             Some(t) => compare(locale, key, (english, entry), (translated, t), report),
             None if key.starts_with('-') => {}
             None => {
-                let severity = if entry.class == Class::Ui {
+                let class = english.review(key).class;
+                let severity = if class == Class::Ui {
                     Severity::Info
                 } else {
                     Severity::Warning
                 };
-                report.add(severity, locale, key, "missing-key", entry.class.as_str());
+                report.add(severity, locale, key, "missing-key", class.as_str());
             }
         }
     }
@@ -182,6 +184,8 @@ fn compare(
     (translated, translation): (&Catalog, &Entry),
     report: &mut Report,
 ) {
+    // In security and legal text an added number (a hotline, a short code) is an error.
+    let strict_numbers = english.review(key).class != Class::Ui;
     let source_parts = parts(source);
     let translated_parts = parts(translation);
     let shape = |name: &str, what: &str| {
@@ -201,7 +205,7 @@ fn compare(
     let mut source_renders: BTreeMap<&str, Vec<Rendered>> = BTreeMap::new();
     for (name, pattern) in &source_parts {
         // Errors in the source are reported by `check_source`.
-        let Ok(renders) = expand(english, pattern) else {
+        let Ok(Expansion { renders, arguments }) = expand(english, pattern) else {
             report.error(
                 locale,
                 key,
@@ -210,6 +214,9 @@ fn compare(
             );
             return;
         };
+        for a in &arguments {
+            allowed.artifacts.extend(artifacts(a));
+        }
         for r in &renders {
             allowed.artifacts.extend(artifacts(&r.text));
             allowed.refs.extend(r.printed.iter().cloned());
@@ -231,9 +238,15 @@ fn compare(
         if original.is_none() {
             report.error(locale, key, "shape-changed", &shape(name, "added"));
         }
-        let Some(renders) = render(locale, key, translated, pattern, report) else {
+        let Some(Expansion { renders, arguments }) =
+            render(locale, key, translated, pattern, report)
+        else {
             continue;
         };
+        for a in &arguments {
+            characters(locale, key, a, report);
+            additions(locale, key, a, &allowed, strict_numbers, report);
+        }
         let required: BTreeSet<Ref> = original
             .and_then(|o| o.iter().find(|r| r.default))
             .map(|r| r.printed.clone())
@@ -243,7 +256,7 @@ fn compare(
         let needs_text = original.is_some_and(|o| o.iter().all(|r| !blank(&r.text)));
         for r in &renders {
             characters(locale, key, &r.text, report);
-            additions(locale, key, &r.text, &allowed, report);
+            additions(locale, key, &r.text, &allowed, strict_numbers, report);
             used.extend(r.printed.iter().cloned());
             used.extend(r.selected.iter().cloned());
             for missing in required.difference(&r.printed) {
@@ -278,9 +291,16 @@ fn compare(
 }
 
 /// Contact points and markup that the English message does not have.
-fn additions(locale: &str, key: &str, text: &str, allowed: &Allowed, report: &mut Report) {
+fn additions(
+    locale: &str,
+    key: &str,
+    text: &str,
+    allowed: &Allowed,
+    strict_numbers: bool,
+    report: &mut Report,
+) {
     for (kind, found) in artifacts(text).difference(&allowed.artifacts) {
-        let severity = if *kind == Kind::Number {
+        let severity = if *kind == Kind::Number && !strict_numbers {
             Severity::Warning
         } else {
             Severity::Error

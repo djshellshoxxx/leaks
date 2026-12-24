@@ -36,7 +36,7 @@ The same checks are available as a library (`lint`, `skeleton`, `input::load`).
 | Code | Level | Rejects |
 |---|---|---|
 | `added-url`, `added-onion`, `added-email`, `added-handle`, `added-phone`, `added-html` | error | an address, contact or markup that is not byte-for-byte in the English message |
-| `added-number` | warning | a number of 3 to 6 digits whose value is not in the English message |
+| `added-number` | error in `tier0`, `critical` and `legal` strings, else warning | a number of 2 to 6 digits whose value is not in the English message (hotlines, short codes, numbers split into groups) |
 | `placeable-added`, `placeable-removed`, `shape-changed`, `unresolved-reference` | error | changed variables, terms, references, functions, value or attributes |
 | `too-long`, `empty-translation` | error | more than 2.5 times the English length, or a blanked string |
 | `bidi-control`, `invisible-char`, `control-char`, `bidi-mark` | error | reordering or invisible characters (LRM, RLM, ALM are only noted in right-to-left locales; ZWNJ and ZWJ are allowed inside joining scripts) |
@@ -46,10 +46,14 @@ The same checks are available as a library (`lint`, `skeleton`, `input::load`).
 | `stale-source`, `stale-translation`, `orphan-approval` | warning | approvals that no longer match |
 | `bad-manifest` | error | an approval manifest that cannot be trusted as written |
 
-Checks run on every string a message can render to: all selector branches, terms, message
-references, and decoded string literals. Addresses are also detected when defanged
-(`[.]`, `(at)`, `hxxp`), written with fullwidth or look-alike characters, or broken by
-invisible characters.
+Checks run on every string a message can render to (all selector branches, terms with the
+arguments of the call, message references, decoded string literals) and on every term and
+function call argument on its own. Addresses are also detected when defanged (`[.]`, `(at)`,
+`hxxp`), written with fullwidth or look-alike characters, broken by invisible characters, or
+touched by other characters (`evil.com_`, a letter of another script after the domain).
+
+A two-label name ending in a common file extension (`file-01.pdf`, `notes.docx`) and not
+followed by a path or port is read as a file name, so example file names can be translated.
 
 ## Approval manifest
 
@@ -78,14 +82,20 @@ or message it references, so reformatting keeps an approval and any text change 
 | `legal` | translator, `legal_reviewer` | English fallback for that string |
 | `ui` | nothing recorded | counts towards coverage only |
 
+A message takes the strictest class of itself and of every term or message it references.
+`legal` adds up with the other classes: a string marked `legal` and `critical` or `tier0` also
+needs `legal_reviewer`.
+
 A locale is enabled only with no error findings, every `tier0` string approved and at least
 95 % of strings translated.
 
 ## Limits
 
 - Not detected: addresses or numbers spelled out in words, spaced out (`example . com`) or
-  written with letters (`555-CALL-NOW`); bare domains under internationalized TLDs that are
-  not in the built-in list.
+  written with letters (`555-CALL-NOW`); single digits; bare domains under internationalized
+  TLDs that are not in the built-in list.
+- A translation that writes a number the English message spells out, or converts it (another
+  calendar or clock), is reported as an added number.
 - The confusable table is a small subset of Unicode UTS #39.
 - The length rule has no floor, so a very short English string leaves little room.
 - A manifest records approvals but does not authenticate them. Its integrity comes from the

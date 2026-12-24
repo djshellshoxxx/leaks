@@ -25,7 +25,7 @@ use candor_core::hash::sha256;
 use serde::Deserialize;
 
 use crate::LocaleInput;
-use crate::catalog::{Catalog, Class};
+use crate::catalog::{Catalog, Class, Review};
 use crate::render::canonical;
 use crate::report::Report;
 
@@ -139,10 +139,10 @@ fn identity(s: &str) -> Option<String> {
     ok.then(|| s.to_ascii_lowercase())
 }
 
-/// Checks that `approval` is current and complete for a string of `class`.
+/// Checks that `approval` is current and complete for a string that needs `review`.
 pub(crate) fn verify(
     approval: Option<&Approval>,
-    class: Class,
+    Review { class, legal }: Review,
     source: &str,
     translation: &str,
 ) -> Result<(), &'static str> {
@@ -173,7 +173,7 @@ pub(crate) fn verify(
     if class == Class::Tier0 && !independent(&a.back_translation_by) {
         return Err("no independent back-translation check");
     }
-    if class == Class::Legal && !independent(&a.legal_reviewer) {
+    if legal && !independent(&a.legal_reviewer) {
         return Err("no legal reviewer");
     }
     Ok(())
@@ -189,21 +189,23 @@ pub(crate) fn skeleton(surface: &str, source: &LocaleInput, locale: &LocaleInput
         quoted(&locale.tag),
         quoted(surface)
     );
-    for (key, entry) in &english.entries {
-        if entry.class == Class::Ui || !translated.entries.contains_key(key) {
+    for key in english.entries.keys() {
+        let review = english.review(key);
+        if review.class == Class::Ui || !translated.entries.contains_key(key) {
             continue;
         }
         out.push_str(&format!(
             "\n[[string]]\n# class: {}\nkey = {}\nsource_sha256 = \"{}\"\ntranslation_sha256 = \"{}\"\ntranslator = \"\"\nreviewers = []\n",
-            entry.class.as_str(),
+            review.describe(),
             quoted(key),
             source_hash(&english, key),
             translation_hash(&locale.tag, &translated, key),
         ));
-        match entry.class {
-            Class::Tier0 => out.push_str("back_translation_by = \"\"\n"),
-            Class::Legal => out.push_str("legal_reviewer = \"\"\n"),
-            Class::Critical | Class::Ui => {}
+        if review.class == Class::Tier0 {
+            out.push_str("back_translation_by = \"\"\n");
+        }
+        if review.legal {
+            out.push_str("legal_reviewer = \"\"\n");
         }
     }
     out

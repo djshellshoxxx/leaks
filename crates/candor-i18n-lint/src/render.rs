@@ -96,19 +96,37 @@ struct Expander<'a> {
     catalog: &'a Catalog,
     stack: Vec<String>,
     steps: usize,
+    /// Named arguments of the term call being expanded.
+    locals: BTreeMap<String, Vec<Rendered>>,
+    arguments: BTreeSet<String>,
+}
+
+/// What a pattern can show.
+#[derive(Debug)]
+pub(crate) struct Expansion {
+    pub renders: Vec<Rendered>,
+    /// Every term and function call argument. The lint cannot know what a function prints,
+    /// and a term may print its arguments, so they are content too.
+    pub arguments: BTreeSet<String>,
 }
 
 /// All alternatives of `pattern`, resolving references within `catalog`.
 pub(crate) fn expand(
     catalog: &Catalog,
     pattern: &ast::Pattern<String>,
-) -> Result<Vec<Rendered>, RenderError> {
+) -> Result<Expansion, RenderError> {
     let mut expander = Expander {
         catalog,
         stack: Vec::new(),
         steps: 0,
+        locals: BTreeMap::new(),
+        arguments: BTreeSet::new(),
     };
-    expander.pattern(pattern, false)
+    let renders = expander.pattern(pattern, false)?;
+    Ok(Expansion {
+        renders,
+        arguments: expander.arguments,
+    })
 }
 
 fn bounded(list: &[Rendered]) -> Result<(), RenderError> {
@@ -207,14 +225,23 @@ impl Expander<'_> {
             }
             I::NumberLiteral { value } => vec![Rendered::text(value)],
             I::VariableReference { id } => {
-                let mut r = Rendered::placeholder(Ref::Var(id.name.clone()));
                 // A term's variables come from its call arguments, not from the caller.
+                if in_term && let Some(value) = self.locals.get(&id.name) {
+                    return Ok(value.clone());
+                }
+                let mut r = Rendered::placeholder(Ref::Var(id.name.clone()));
                 if in_term {
                     r.printed.clear();
                 }
                 vec![r]
             }
-            I::FunctionReference { id, .. } => {
+            I::FunctionReference { id, arguments } => {
+                for a in &arguments.positional {
+                    self.argument(a, in_term)?;
+                }
+                for a in &arguments.named {
+                    self.argument(&a.value, in_term)?;
+                }
                 let mut r = Rendered::placeholder(Ref::Function(id.name.clone()));
                 if !in_term {
                     collect_refs(inline, &mut r.printed);
@@ -225,13 +252,54 @@ impl Expander<'_> {
                 let attribute = attribute.as_ref().map(|a| a.name.as_str());
                 self.reference(&id.name, attribute, Ref::Message(id.name.clone()), in_term)?
             }
-            I::TermReference { id, attribute, .. } => {
+            I::TermReference {
+                id,
+                attribute,
+                arguments,
+            } => {
+                let mut locals = BTreeMap::new();
+                if let Some(a) = arguments {
+                    // The runtime ignores positional term arguments; they are checked anyway.
+                    for p in &a.positional {
+                        self.argument(p, in_term)?;
+                    }
+                    for n in &a.named {
+                        let value = self.argument(&n.value, in_term)?;
+                        locals.insert(n.name.name.clone(), value);
+                    }
+                }
                 let key = format!("-{}", id.name);
                 let attribute = attribute.as_ref().map(|a| a.name.as_str());
-                self.reference(&key, attribute, Ref::Term(id.name.clone()), true)?
+                let outer = std::mem::replace(&mut self.locals, locals);
+                let result = self.reference(&key, attribute, Ref::Term(id.name.clone()), true);
+                self.locals = outer;
+                result?
             }
             I::Placeable { expression } => self.expression(expression, in_term)?,
         })
+    }
+
+    /// Expands one call argument and records what it can say.
+    fn argument(
+        &mut self,
+        inline: &ast::InlineExpression<String>,
+        in_term: bool,
+    ) -> Result<Vec<Rendered>, RenderError> {
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > MAX_STEPS {
+            return Err(RenderError::TooComplex);
+        }
+        let value = self.inline(inline, in_term)?;
+        bounded(&value)?;
+        self.arguments.extend(value.iter().map(|r| r.text.clone()));
+        let bytes = self
+            .arguments
+            .iter()
+            .fold(0usize, |n, a| n.saturating_add(a.len()));
+        if self.arguments.len() > MAX_VARIANTS || bytes > MAX_RENDERED_BYTES {
+            return Err(RenderError::TooComplex);
+        }
+        Ok(value)
     }
 
     fn reference(
@@ -300,6 +368,14 @@ fn put(out: &mut Vec<u8>, tag: u8, s: &str) {
 /// Entry `key` followed by every entry it references, in key order. Changing a referenced
 /// term therefore changes the hash of the messages that show it.
 pub(crate) fn canonical(catalog: &Catalog, key: &str) -> Vec<u8> {
+    let mut seen = closure(catalog, key);
+    let mut out = seen.remove(key).unwrap_or_default();
+    out.extend(seen.into_values().flatten());
+    out
+}
+
+/// `key` and every entry it references, directly or not, each with its serialization.
+pub(crate) fn closure(catalog: &Catalog, key: &str) -> BTreeMap<String, Vec<u8>> {
     let mut pending = vec![key.to_owned()];
     let mut seen: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     while let Some(k) = pending.pop() {
@@ -320,9 +396,7 @@ pub(crate) fn canonical(catalog: &Catalog, key: &str) -> Vec<u8> {
         }
         seen.insert(k, bytes);
     }
-    let mut out = seen.remove(key).unwrap_or_default();
-    out.extend(seen.into_values().flatten());
-    out
+    seen
 }
 
 fn pattern_bytes(p: &ast::Pattern<String>, out: &mut Vec<u8>, refs: &mut Vec<String>) {

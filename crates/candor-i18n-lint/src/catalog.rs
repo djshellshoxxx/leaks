@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use fluent_syntax::ast;
 
-use crate::{MAX_BRACES_PER_FILE, SourceFile, report::Report};
+use crate::render::closure;
+use crate::{MAX_OPENERS_PER_FILE, SourceFile, report::Report};
 
 /// Size limit of one catalog file.
 pub(crate) const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -42,6 +43,25 @@ pub(crate) struct Entry {
     pub value: Option<ast::Pattern<String>>,
     pub attributes: BTreeMap<String, ast::Pattern<String>>,
     pub class: Class,
+    /// Marked `@class legal`, whatever `class` is: a string can be legal and critical.
+    pub legal: bool,
+}
+
+/// What a message needs before it can be shown: the strictest class of the message and of
+/// everything it references, and whether any of them is legal text.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Review {
+    pub class: Class,
+    pub legal: bool,
+}
+
+impl Review {
+    pub(crate) fn describe(self) -> String {
+        match (self.class, self.legal) {
+            (Class::Legal, _) | (_, false) => self.class.as_str().to_owned(),
+            (class, true) => format!("{}, legal", class.as_str()),
+        }
+    }
 }
 
 /// Entries by Fluent id; terms are keyed with their leading `-`.
@@ -60,14 +80,30 @@ impl Catalog {
         catalog
     }
 
+    /// The review `key` needs, referenced terms and messages included.
+    pub(crate) fn review(&self, key: &str) -> Review {
+        let mut review = Review {
+            class: Class::Ui,
+            legal: false,
+        };
+        for entry in closure(self, key)
+            .keys()
+            .filter_map(|k| self.entries.get(k))
+        {
+            review.class = review.class.max(entry.class);
+            review.legal |= entry.legal;
+        }
+        review
+    }
+
     fn add_file(&mut self, locale: &str, file: &SourceFile, report: &mut Report) {
         let name = file.name.as_str();
         if file.text.len() > MAX_FILE_BYTES {
             report.error(locale, name, "too-complex", "file larger than 1 MiB");
             return;
         }
-        if file.text.bytes().filter(|b| *b == b'{').count() > MAX_BRACES_PER_FILE {
-            report.error(locale, name, "too-complex", "too many placeables");
+        if recursion_openers(&file.text) > MAX_OPENERS_PER_FILE {
+            report.error(locale, name, "too-complex", "too many placeables or calls");
             return;
         }
         let resource = match fluent_syntax::parser::parse(file.text.clone()) {
@@ -133,9 +169,9 @@ impl Catalog {
         comment: Option<&ast::Comment<String>>,
         report: &mut Report,
     ) {
-        let class = class_of(comment).unwrap_or_else(|unknown| {
+        let (class, legal) = class_of(comment).unwrap_or_else(|unknown| {
             report.error(locale, &key, "unknown-class", &unknown);
-            Class::Tier0
+            (Class::Tier0, false)
         });
         let mut attrs = BTreeMap::new();
         for a in attributes {
@@ -155,6 +191,7 @@ impl Catalog {
             value,
             attributes: attrs,
             class,
+            legal,
         };
         if self.entries.insert(key.clone(), entry).is_some() {
             report.error(locale, &key, "duplicate-key", "defined more than once");
@@ -162,9 +199,28 @@ impl Catalog {
     }
 }
 
+/// How often the text can open a level of the recursive Fluent parser: every placeable
+/// `{` and every `(` that can start call arguments (after a name, possibly with blanks).
+/// An upper bound on the nesting depth that string literals cannot lower.
+fn recursion_openers(text: &str) -> usize {
+    let mut callee = false;
+    let mut n = 0usize;
+    for b in text.bytes() {
+        if b == b'{' || (b == b'(' && callee) {
+            n = n.saturating_add(1);
+        }
+        if !matches!(b, b' ' | b'\r' | b'\n') {
+            callee = b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+        }
+    }
+    n
+}
+
 /// Mirrors `candor-source-ui`'s `class_of`, adding `legal` and rejecting unknown classes.
-fn class_of(comment: Option<&ast::Comment<String>>) -> Result<Class, String> {
+/// Returns the strictest class and whether `legal` was among them.
+fn class_of(comment: Option<&ast::Comment<String>>) -> Result<(Class, bool), String> {
     let mut class = Class::Ui;
+    let mut legal = false;
     for line in comment.iter().flat_map(|c| &c.content) {
         let Some(name) = line.trim().strip_prefix("@class ") else {
             continue;
@@ -177,8 +233,9 @@ fn class_of(comment: Option<&ast::Comment<String>>) -> Result<Class, String> {
             other => return Err(other.to_owned()),
         };
         class = class.max(found);
+        legal |= found == Class::Legal;
     }
-    Ok(class)
+    Ok((class, legal))
 }
 
 fn within_depth(pattern: &ast::Pattern<String>, depth: usize) -> bool {

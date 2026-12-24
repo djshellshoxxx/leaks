@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use unicode_normalization::char::is_combining_mark;
 
-use crate::chars::{Folded, fold};
+use crate::chars::{Folded, Script, fold, script};
 use crate::render::PLACEHOLDER;
 
 /// What was found.
@@ -82,6 +82,12 @@ const BARE_SCHEMES: [&str; 14] = [
     "whatsapp",
     "http",
     "https",
+];
+
+/// Extensions of example file names (`file-01.pdf`) that are not top-level domains.
+const FILE_EXTENSIONS: [&str; 18] = [
+    "csv", "doc", "docx", "gif", "heic", "jpeg", "jpg", "odp", "ods", "odt", "pdf", "png", "ppt",
+    "pptx", "rtf", "txt", "xls", "xlsx",
 ];
 
 const TRAILING: &str = ".,;:!?)]}\"'»”“’。、";
@@ -189,6 +195,7 @@ pub(crate) fn artifacts(raw: &str) -> Artifacts {
     let mut out = Artifacts::new();
     urls(&text, &mut out);
     domains(&text, &mut out);
+    ipv4(&text, &mut out);
     mail(&text, &mut out);
     numbers(&text, &mut out);
     markup(&text, &mut out);
@@ -230,7 +237,7 @@ fn label_char(c: char) -> bool {
     c.is_alphanumeric() || c == '-' || c == '_' || c == PLACEHOLDER || is_combining_mark(c)
 }
 
-/// Bare domain names, onion addresses and IPv4 addresses.
+/// Bare domain names and onion addresses.
 fn domains(t: &Text<'_>, out: &mut Artifacts) {
     let mut i = 0usize;
     while i < t.chars.len() {
@@ -255,66 +262,210 @@ fn domains(t: &Text<'_>, out: &mut Artifacts) {
 fn classify_token(t: &Text<'_>, from: usize, to: usize, out: &mut Artifacts) {
     let chars = t.chars.get(from..to).unwrap_or_default();
     let labels: Vec<&[Folded]> = chars.split(|f| f.c == '.').collect();
-    let lower = |l: &[Folded]| -> String { l.iter().map(|f| f.c.to_ascii_lowercase()).collect() };
-    // A v3 onion name without its suffix.
-    if labels.iter().any(|l| {
-        l.len() == 56
-            && l.iter()
-                .all(|f| matches!(f.c.to_ascii_lowercase(), 'a'..='z' | '2'..='7'))
-    }) {
+    // A v3 onion name without its suffix, also with other letters glued to it.
+    let base32 = |f: &Folded| matches!(f.c.to_ascii_lowercase(), 'a'..='z' | '2'..='7');
+    if labels
+        .iter()
+        .any(|l| l.split(|f| !base32(f)).any(|run| run.len() == 56))
+    {
         out.insert((Kind::Onion, t.source(from, to)));
         return;
     }
-    let Some((tld, rest)) = labels.split_last() else {
-        return;
-    };
-    if rest.is_empty() || labels.iter().any(|l| l.is_empty()) {
-        return;
+    // Start of each label in folded positions.
+    let mut starts = Vec::with_capacity(labels.len());
+    let mut at = from;
+    for l in &labels {
+        starts.push(at);
+        at = at.saturating_add(l.len()).saturating_add(1);
     }
-    if labels.len() == 4
-        && labels
+    // Empty labels (`..`) separate groups. In each group the last label that starts with a
+    // top-level domain ends the address: what is glued or appended after it hides nothing.
+    let mut end = labels.len();
+    while end > 0 {
+        let group = labels.get(..end).unwrap_or_default();
+        let first = group
             .iter()
-            .all(|l| l.len() <= 3 && l.iter().all(|f| f.c.is_ascii_digit()))
+            .rposition(|l| l.is_empty())
+            .map_or(0, |i| i.saturating_add(1));
+        // Looked up once per group, so that a token of many labels stays linear.
+        let from = starts.get(first).copied().unwrap_or(from);
+        let foreign_at = t
+            .chars
+            .get(from..to)
+            .and_then(|g| g.iter().position(|f| !f.c.is_ascii() && f.c != PLACEHOLDER))
+            .map(|p| from.saturating_add(p));
+        for k in (first.saturating_add(1)..end).rev() {
+            if domain(t, to, foreign_at, &labels, &starts, first, k, out) {
+                break;
+            }
+        }
+        end = first.saturating_sub(1);
+    }
+}
+
+/// Records the address `labels[first..=last]` if `labels[last]` starts with a top-level
+/// domain. `token_end` is the end of the whole token, `foreign_at` the first position of
+/// the group that is not ASCII.
+#[allow(clippy::too_many_arguments, reason = "one caller, one scan state")]
+fn domain(
+    t: &Text<'_>,
+    token_end: usize,
+    foreign_at: Option<usize>,
+    labels: &[&[Folded]],
+    starts: &[usize],
+    first: usize,
+    last: usize,
+    out: &mut Artifacts,
+) -> bool {
+    let (Some(tld), Some(previous), Some(&from), Some(&tld_start)) = (
+        labels.get(last),
+        last.checked_sub(1).and_then(|i| labels.get(i)),
+        starts.get(first),
+        starts.get(last),
+    ) else {
+        return false;
+    };
+    if !previous
+        .iter()
+        .any(|f| f.c.is_alphanumeric() || f.c == PLACEHOLDER)
     {
-        out.insert((Kind::Url, t.source(from, to)));
-        return;
+        return false;
     }
-    let named = rest.last().is_some_and(|l| {
-        l.iter()
-            .any(|f| f.c.is_alphanumeric() || f.c == PLACEHOLDER)
-    });
-    if !named {
-        return;
+    let foreign_name = foreign_at.is_some_and(|p| p < tld_start);
+    let Some(len) = tld_len(foreign_name, tld) else {
+        return false;
+    };
+    let tld_text: String = tld
+        .iter()
+        .take(len)
+        .map(|f| f.c.to_ascii_lowercase())
+        .collect();
+    let cut = tld_start.saturating_add(len);
+    // A port, path, query or fragment belongs to the address, also behind glued characters.
+    let path = |at: usize| match t.at(at) {
+        Some('/' | '?' | '#') => true,
+        Some(':') => t
+            .at(at.saturating_add(1))
+            .is_some_and(|c| c.is_ascii_digit()),
+        _ => false,
+    };
+    let address_end = if path(cut) {
+        Some(t.address_end(cut))
+    } else if path(token_end) {
+        Some(t.address_end(token_end))
+    } else {
+        None
+    };
+    let file_name = last == first.saturating_add(1)
+        && address_end.is_none()
+        && FILE_EXTENSIONS.contains(&tld_text.as_str());
+    if file_name {
+        return false;
     }
-    let tld_ascii = lower(tld);
-    let tld_nfkc: String = tld.iter().flat_map(|f| f.n.to_lowercase()).collect();
-    let ascii_tld = tld.len() >= 2 && tld.iter().all(|f| f.c.is_ascii_alphabetic());
-    // A TLD that only looks ASCII (e.g. Cyrillic letters) counts only if the whole token
-    // does: otherwise a missing space in Cyrillic or Greek prose would read as a domain.
-    let disguised = tld.iter().any(|f| f.c != f.n)
-        && chars.iter().any(|f| !f.c.is_ascii() && f.c != PLACEHOLDER);
-    let is_domain = (ascii_tld && !disguised)
-        || tld_ascii.starts_with("xn--")
-        || IDN_TLDS.contains(&tld_nfkc.as_str());
-    if !is_domain {
-        return;
-    }
-    let kind = if tld_ascii == "onion" {
+    let kind = if tld_text == "onion" {
         Kind::Onion
     } else {
         Kind::Url
     };
-    // A port, path, query or fragment belongs to the address.
-    let next = t.at(to);
-    let port = next == Some(':')
-        && t.at(to.saturating_add(1))
-            .is_some_and(|c| c.is_ascii_digit());
-    let to = if port || matches!(next, Some('/' | '?' | '#')) {
-        t.address_end(to)
-    } else {
-        to
-    };
-    out.insert((kind, t.source(from, to)));
+    out.insert((kind, t.source(from, address_end.unwrap_or(cut))));
+    true
+}
+
+/// How many leading characters of the label `tld` form a top-level domain. `foreign_name`
+/// says that what precedes it in the address is not all ASCII.
+fn tld_len(foreign_name: bool, tld: &[Folded]) -> Option<usize> {
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    // Punycode.
+    let punycode = tld.len() > 4
+        && tld
+            .iter()
+            .zip("xn--".chars())
+            .all(|(f, p)| f.c.to_ascii_lowercase() == p);
+    if punycode {
+        return Some(
+            tld.iter()
+                .take_while(|f| f.c.is_ascii_alphanumeric() || f.c == '-')
+                .count(),
+        );
+    }
+    // A TLD in its own script, unless the word goes on in that script.
+    for idn in IDN_TLDS {
+        let n = idn.chars().count();
+        let Some(head) = tld.get(..n) else {
+            continue;
+        };
+        if !head.iter().map(|f| lower(f.n)).eq(idn.chars()) {
+            continue;
+        }
+        let block = |c: char| u32::from(c) >> 8;
+        let goes_on = match (head.last(), tld.get(n)) {
+            (Some(l), Some(next)) => next.n.is_alphabetic() && block(next.n) == block(l.n),
+            _ => false,
+        };
+        if !goes_on {
+            return Some(n);
+        }
+    }
+    let len = tld.iter().take_while(|f| f.c.is_ascii_alphabetic()).count();
+    if len < 2 {
+        return None;
+    }
+    let head = tld.get(..len)?;
+    // A TLD that only looks ASCII (e.g. Cyrillic letters) counts only if the whole address
+    // does: otherwise a missing space in Cyrillic or Greek prose would read as a domain.
+    let disguised: BTreeSet<Script> = head
+        .iter()
+        .filter(|f| f.c != f.n)
+        .map(|f| script(f.n))
+        .collect();
+    if !disguised.is_empty() {
+        let word_goes_on = tld.get(len).is_some_and(|f| {
+            let s = script(f.n);
+            s != Script::Other && disguised.contains(&s)
+        });
+        if word_goes_on || foreign_name {
+            return None;
+        }
+    }
+    Some(len)
+}
+
+/// Dotted IPv4 addresses, whatever letters touch them.
+fn ipv4(t: &Text<'_>, out: &mut Artifacts) {
+    let part = |c: char| c.is_ascii_digit() || c == '.';
+    let mut i = 0usize;
+    while i < t.chars.len() {
+        if !t.at(i).is_some_and(part) {
+            i = i.saturating_add(1);
+            continue;
+        }
+        let end = t.run_end(i, part);
+        let run = t.chars.get(i..end).unwrap_or_default();
+        let labels: Vec<&[Folded]> = run.split(|f| f.c == '.').collect();
+        let mut at = i;
+        let mut group = Vec::new();
+        // The trailing empty label closes the last group.
+        for label in labels.iter().copied().chain(std::iter::once(&[][..])) {
+            if label.is_empty() {
+                if let [(from, _), _, _, (_, to)] = group[..]
+                    && group
+                        .iter()
+                        .all(|(a, b): &(usize, usize)| b.saturating_sub(*a) <= 3)
+                {
+                    let to = match t.at(to) {
+                        Some('/' | '?' | '#' | ':') => t.address_end(to),
+                        _ => to,
+                    };
+                    out.insert((Kind::Url, t.source(from, to)));
+                }
+                group.clear();
+            } else {
+                group.push((at, at.saturating_add(label.len())));
+            }
+            at = at.saturating_add(label.len()).saturating_add(1);
+        }
+        i = end.max(i.saturating_add(1));
+    }
 }
 
 /// `name@domain` addresses and `@name` handles.
@@ -344,7 +495,19 @@ fn number_separator(c: char) -> bool {
     c.is_whitespace() || "-.()/·‐‑‒–—−".contains(c)
 }
 
-/// Phone numbers (at least seven digits, or `+` and five) and other numbers.
+/// `,` or an apostrophe between groups of exactly three digits, as in `7,776`.
+fn thousands(t: &Text<'_>, at: usize) -> bool {
+    let digit = |i: usize| t.at(i).is_some_and(|c| c.is_ascii_digit());
+    let step = |n: usize| at.saturating_add(n);
+    matches!(t.at(at), Some(',' | '\'' | '’'))
+        && t.before(at).is_some_and(|c| c.is_ascii_digit())
+        && digit(step(1))
+        && digit(step(2))
+        && digit(step(3))
+        && !digit(step(4))
+}
+
+/// Phone numbers (at least seven digits, or `+` and five) and other numbers of two or more.
 fn numbers(t: &Text<'_>, out: &mut Artifacts) {
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     let mut i = 0usize;
@@ -360,7 +523,9 @@ fn numbers(t: &Text<'_>, out: &mut Artifacts) {
             if c.is_ascii_digit() {
                 count = count.saturating_add(1);
                 last_digit_end = end.saturating_add(1);
-            } else if !number_separator(c) || end.saturating_sub(last_digit_end) > 2 {
+            } else if !thousands(t, end)
+                && (!number_separator(c) || end.saturating_sub(last_digit_end) > 2)
+            {
                 break;
             }
             end = end.saturating_add(1);
@@ -373,7 +538,7 @@ fn numbers(t: &Text<'_>, out: &mut Artifacts) {
         let from = if plus { from.saturating_sub(1) } else { i };
         if count >= 7 || (plus && count >= 5) {
             out.insert((Kind::Phone, t.source(from, last_digit_end)));
-        } else if count >= 3 {
+        } else if count >= 2 {
             // By value, so a year written in local digits matches the English one.
             let value = t
                 .chars

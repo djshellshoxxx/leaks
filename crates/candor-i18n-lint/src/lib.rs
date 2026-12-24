@@ -45,9 +45,9 @@ pub struct LocaleInput {
     pub approvals: Option<String>,
 }
 
-/// Brace count limit per file; bounds the recursion of the Fluent parser.
-pub(crate) const MAX_BRACES_PER_FILE: usize = 4096;
-/// Stack of the worker thread: enough for `MAX_BRACES_PER_FILE` nested placeables.
+/// Limit per file on `{` and call `(`; bounds the recursion of the Fluent parser.
+pub(crate) const MAX_OPENERS_PER_FILE: usize = 4096;
+/// Stack of the worker thread: enough for `MAX_OPENERS_PER_FILE` nested levels.
 const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Runs `work` on a thread with a large stack, because the Fluent parser is recursive.
