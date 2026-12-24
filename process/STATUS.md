@@ -1,4 +1,4 @@
-# Candor Community Edition: status and hand-off (2026-10-09; updated 2026-11-11, §8)
+# Candor Community Edition: status and hand-off (2026-10-09; updated 2026-12-24, §9)
 
 Branch `claude/tender-tesla-z8tfnl`, pull request #1 (draft); the 2026-11-11 work is on `claude/happy-goldberg-ev3cj0`, pull request #16 (draft) against it. Build paused: the Fable usage limit was reached; the owner then chose Haiku "until it is beyond its ability". The remaining work is large and security-critical, and it needs the adversarial independent audits that gave the earlier steps their assurance, so it is left for a stronger model (see §4).
 
@@ -111,3 +111,36 @@ Hardest remaining items, in order: (1) the independent re-test of the IPC-16/17/
 - Local verification at `52eb19a`: fmt, workspace clippy, full `cargo test --workspace` (107 test binaries, all green), sealer suite 113/0, safefs and logging lints, docs lints, case-db live PostgreSQL suite 8/8, deploy config-check baseline integrity OK.
 - CI on PR #16: `dco` red (no sign-offs by the AI session; owner signs off on integration), `cargo-vet` red (Security Lead import approval, §4), `cargo-deny` red on the base (zip advisory, owner decision above). The code jobs on the final head were still queued in the runner backlog when this session stopped; if one is red, it is this branch's to fix before merge.
 - Not done: independent audits of the RM-3 crates (authz/pdp, relay, case, case-db, auth, worker, ekv, notify, retention); the RM-3 pieces listed above as not started; RM-2 leftovers (§3); PRs #4–#6 and #8–#15 untouched.
+
+## 9. Update 2026-12-24: pull request consolidation (branch `nodata/elegant-carson-v90s3l`)
+
+Every open pull request against `claude/tender-tesla-z8tfnl` was merged onto one integration branch. Original commit SHAs are ancestors of the branch, so authorship and audit references stay valid.
+
+| Pull request | Result |
+|---|---|
+| #16 (contains #7 and #11) | merged; §8 describes it |
+| #4, #5, #6 | merged. #4 was ported onto the `candor-case` service that #16 rewrote (`CoiLookup`, `CoiUnavailable`, triage-only `assign`, fail-closed `open_case`); its assertions are unchanged |
+| #8, #9, #12, #14, #15, #17 | merged (documentation, policy, handoffs) |
+| #13, #18 | superseded by `claude/audit-reconcile-z8tfnl` (merged): same extracted tests, 37 padding and 35 log-chain tests compared one by one. The two extra qualification workflows of #13 and #18 were left out because `ci.yml` already runs those tests |
+| #10 (Dependabot, `actions/upload-artifact` 7.0.2) | **not merged**: the commit behind the tag has to be checked by the Supply-chain owner |
+
+A merge here is not an audit. The gates in §1 and §2 stay as they are; the merged #4 to #6 changes are "built, not audited" until a file in `process/audits/` says otherwise.
+
+**Correction to §2 and §3.** §2 still lists `candor-case-db` and `candor-authz` as placeholders. §8 is right: both have real implementations. One defect outranks the rest: after #5 no database role can create a case (`process/AUDIT-RECONCILIATION-78d516f.md` SEC-003). That is deliberate fail-closed behaviour until the narrow provisioning function exists.
+
+**New: RustSec advisories.** The scheduled CI run of 2026-12-23 on the default branch reports 15 advisories and one yanked crate in `Cargo.lock`, up from the single `zip` item in §8. The ones that touch the cryptographic set or a hostile-input parser:
+
+| Crate (locked) | Advisory | Fixed in |
+|---|---|---|
+| `curve25519-dalek 5.0.0` | RUSTSEC-2026-0620, wrong results in the AVX-512 backend | 5.1.0 |
+| `ctutils 0.4.2` | RUSTSEC-2026-0385, mask generation may branch on secrets | 0.4.4 |
+| `serde_json 1.0.149` | RUSTSEC-2026-0649, -0650, -0659, stack exhaustion on crafted input | 1.0.157 |
+| `zip 4.6.1` | RUSTSEC-2026-0367, -0368, -0369, -0429, -0545, -0548 | 9.0.5 |
+| `rustix 1.1.2`, `tokio 1.48.0` | RUSTSEC-2026-0486, -0386 (unsound) | 1.1.6; 1.51.6 or 1.53.3 |
+| `url 2.5.8`, `libsqlite3-sys 0.37.0` | RUSTSEC-2026-0592, -0459 | 2.5.9; 0.39.0 |
+
+The fixes need new `cargo-vet` entries, which only the Security Lead can approve.
+
+**Date to watch.** The acceptance of LOG-14 (`candor-log`) ends on 2026-12-30 and needs an owner decision.
+
+Unit ownership for the work that follows is in `process/OWNERSHIP-REGISTRY.md`.
