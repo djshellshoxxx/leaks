@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A positive inference with no test.
+expect = ["TM005"]
+extends = "good.toml"
+
+[files]
+"security/threat-model/features/demo.md" = '''
+# Threat model: demo
+
+Status: APPROVED
+Feature-Id: demo
+Approvals: Security Lead: fixture-lead 2026-01-01
+Scope-Paths: crates/candor-x/
+
+## 0. Scope and state
+See `crates/candor-x/src/lib.rs#fn demo`.
+
+## 1. Data flow
+```mermaid
+flowchart LR
+  subgraph Z-CORE
+    a[x]
+  end
+```
+
+## 2. STRIDE per element
+| Element | S | T | R | I | D | E |
+|---|---|---|---|---|---|---|
+| x | a | b | c | d | e | f |
+
+## 3. LINDDUN per data flow
+| Flow | Linkability | Identifiability | Non-repudiation | Detectability | Disclosure | Unawareness | Non-compliance |
+|---|---|---|---|---|---|---|---|
+| x | a | b | c | d | e | f | g |
+
+## 4. Threat mapping
+THR-001.
+
+## 5. Compromise-drill increment
+| Drill | New knowledge |
+|---|---|
+| AT-020 | Nothing, because this is a fixture. |
+| AT-021 | Nothing, because this is a fixture. |
+| AT-022 | Nothing, because this is a fixture. |
+| AT-023 | Nothing, because this is a fixture. |
+| AT-024 | Nothing, because this is a fixture. |
+| AT-025 | Nothing, because this is a fixture. |
+| AT-026 | Nothing, because this is a fixture. |
+| AT-027 | Nothing, because this is a fixture. |
+| AT-028 | Nothing, because this is a fixture. |
+| AT-029 | Nothing, because this is a fixture. |
+| AT-030 | Nothing, because this is a fixture. |
+| AT-031 | Nothing, because this is a fixture. |
+| AT-032 | Nothing, because this is a fixture. |
+
+## 5a. Inferential analysis
+| Value | (i) timing | (ii) intersection | (iii) differencing | (iv) COI | Test |
+|---|---|---|---|---|---|
+| count | yes: at day grain | no | no | no | later |
+
+## 6. Canary markers and sinks
+None new in this fixture.
+
+## 7. Abuse cases
+THR-018 insider; ADR-027 malicious server.
+
+## 8. Tests
+ST-004.
+
+## 9. Residual risks
+Fixture only.
+'''

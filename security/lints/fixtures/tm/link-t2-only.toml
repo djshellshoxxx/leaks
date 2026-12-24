@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# T2-only change needs no line.
+expect = []
+extends = "good.toml"
+pr_body = '''
+No model.
+'''
+changed = ["docs/a.md"]

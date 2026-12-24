@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# N/A with a reason.
+expect = []
+extends = "good.toml"
+pr_body = '''
+Threat-Model: N/A (comment typo only)
+'''
+changed = ["crates/candor-x/src/lib.rs"]
