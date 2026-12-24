@@ -66,9 +66,10 @@ python3 qa/c37_check.py /path/to/your/site && python3 tools/release/securitytxt_
 The check is deliberately strict and refuses anything outside a small subset:
 
 - HTML: the elements and attributes the template uses, lowercase, double-quoted values, plain
-  comments, and only the entities `&amp;` `&lt;` `&gt;` `&quot;` `&#39;`. The first warning may
-  hold only `p`, `strong` and `em`, and its text must be exactly the template's: nothing added,
-  removed or reworded.
+  comments, and only the entities `&amp;` `&lt;` `&gt;` `&quot;` `&#39;`. At most one
+  `<meta charset>`, `utf-8`. The first warning may hold only `p`, `strong` and `em`, at most four
+  of them and none empty, and its text must be exactly the template's: nothing added, removed or
+  reworded, and no no-break or other wide spaces.
 - The only stylesheet is `style.css`. Invisible and direction-changing characters are refused.
 - CSS: `font-family`, `line-height`, `max-width`, `padding` and `border` with small values. No
   quotes, `url()` or `@` rules.
@@ -77,5 +78,7 @@ The check is deliberately strict and refuses anything outside a small subset:
   listed as active or standby in `onion-address.json`.
 
 The check reads files only. It does not render the page, so look at the first screen yourself
-at 320 by 568 pixels: the work-device warning must be there. It does not test your server's
-headers or logs, or the statement's signature.
+at 320 by 568 pixels: the work-device warning must be there, and the allowed `padding`, `border`
+and `line-height` values can still push part of it off. It does not judge what the rest of the
+page or an image says, so read that for anything that contradicts the warning. It does not test
+your server's headers or logs, or the statement's signature.

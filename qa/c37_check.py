@@ -67,6 +67,9 @@ DOCTYPE = "<!DOCTYPE html>"
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 BAD_AMP = re.compile(r"&(?!(?:amp|lt|gt|quot|#39);)")
 SPACE = " \t\r\n"
+INLINE = {"a", "code", "em", "strong"}  # all other elements separate the words around them
+# The template's warning has three. An empty or extra element takes room under a stylesheet.
+MAX_WARNING_ELEMENTS = 4
 # Allow-list of properties and values: nothing else, so nothing can hide or move the warning.
 _EM = r"(?:0|(?:0?\.\d{1,2}|1(?:\.0{1,2})?)em)"  # at most 1em
 CSS_VALUES = {
@@ -94,7 +97,9 @@ class Page:
         self.seen = set()  # html, head, body
         self.seen_first = False
         self.depth = 0  # length of the stack at which the first warning was opened, or 0
-        self.charset = ""
+        self.charset = None
+        self.warning_marks = []  # len(self.warning) at each open element inside the warning
+        self.warning_elements = 0
         self.parse(text)
 
     def parse(self, text):
@@ -141,6 +146,14 @@ class Page:
         if self.depth and (tag not in WARNING_TAGS or attrs):
             self.errors.append(f"<{tag}> is not allowed inside the first warning (only p, strong, em, "
                                "without attributes)")
+        if tag not in INLINE:
+            self.visible.append(" ")
+        if self.depth:
+            self.warning_elements += 1
+            if self.warning_elements == MAX_WARNING_ELEMENTS + 1:
+                self.errors.append("too many elements inside the first warning")
+            if tag not in VOID:
+                self.warning_marks.append(len(self.warning))
         if self.stack == ["html", "body"] and not self.seen_first:
             self.seen_first = True
             if tag == "div" and attrs == {"id": "first-warning"}:
@@ -169,6 +182,8 @@ class Page:
 
     def meta(self, attrs):
         if "charset" in attrs:
+            if self.charset is not None:  # a browser would use the first
+                self.errors.append("repeated meta charset")
             self.charset = attrs["charset"].lower()
         if "http-equiv" in attrs:
             key = attrs["http-equiv"].lower()
@@ -198,6 +213,11 @@ class Page:
             self.errors.append(f"</{tag}> does not close the open element")
             return
         self.stack.pop()
+        if tag not in INLINE:
+            self.visible.append(" ")
+        if self.depth and len(self.stack) >= self.depth:  # an element inside the warning
+            if not "".join(self.warning[self.warning_marks.pop():]).strip(SPACE):
+                self.errors.append(f"empty <{tag}> inside the first warning")
         if len(self.stack) < self.depth:
             self.depth = 0
 
@@ -219,7 +239,8 @@ def check_page(text, template):
     """(violations, onion-location value or None, visible text)."""
     page = Page(text)
     errors = page.errors
-    warning = " ".join("".join(page.warning).split()).replace("&#39;", "'")
+    # Only HTML's own white space collapses; a no-break or wide space stays and fails the match.
+    warning = re.sub(f"[{SPACE}]+", " ", "".join(page.warning)).strip(SPACE).replace("&#39;", "'")
     errors += [f"first warning lacks: {s}" for s in (STOP, FIRST) if s not in warning]
     if warning != WARNING:
         errors.append("the first warning differs from the required text")

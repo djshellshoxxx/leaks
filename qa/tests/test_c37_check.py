@@ -212,6 +212,43 @@ class Site(unittest.TestCase):
         (self.site / c37_check.SIGNATURE).write_text("  \n")
         self.assertIn("empty", "\n".join(c37_check.check(self.site)))
 
+    def test_one_charset_only(self):
+        """A browser uses the first charset; "hz-gb-2312" there blanks the whole page."""
+        self.publishable()
+        utf8 = '<meta charset="utf-8">'
+        for first in ('<meta charset="hz-gb-2312">', '<meta charset="">', utf8):
+            with self.subTest(first=first):
+                self.assert_rejected("index.html", utf8, first + utf8, "charset")
+
+    def test_wide_spaces_cannot_push_the_warning_away(self):
+        self.publishable()
+        for space in ("\u00a0", "\u3000", "\u2003", "\u2028"):
+            with self.subTest(space=ascii(space)):
+                self.assert_rejected("index.html", "stop here.", f"stop{space * 500}here.",
+                                     "differs from the required text")
+
+    def test_extra_elements_cannot_push_the_warning_away(self):
+        """A stylesheet can give each element padding and a border."""
+        self.publishable()
+        start = '<div id="first-warning">'
+        for new, expected in ((start + "<p></p>", "empty"), (start + "<p>\n</p>", "empty"),
+                              (start + "<p><em></em></p>", "empty")):
+            with self.subTest(new=new):
+                self.assert_rejected("index.html", start, new, expected)
+        self.assert_rejected("index.html", "stop here.", "<em><em><em>stop</em></em></em> here.",
+                             "too many elements")
+
+    def test_address_next_to_a_line_break_or_block_is_read_alone(self):
+        self.publishable()
+        old = f"<p>Type it into Tor Browser: <code>{ONION}</code></p>"
+        for new in (f"<p>Address<br>{ONION}</p>", f"<p>Address<br>{ONION}<br>Words</p>",
+                    f"<ul><li>Address</li><li>{ONION}</li></ul>", f"<p>Address</p><p>{ONION}</p>"):
+            with self.subTest(new=new):
+                original = (self.site / "index.html").read_text()
+                self.edit("index.html", old, new)
+                self.assertEqual(c37_check.check(self.site), [])
+                (self.site / "index.html").write_text(original)
+
     def test_stylesheet_check_is_linear(self):
         started = time.monotonic()
         self.assertFalse(c37_check.css_ok("a" * 2_000_000))
