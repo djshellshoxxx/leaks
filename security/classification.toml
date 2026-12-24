@@ -70,6 +70,12 @@ component = "C-31"
 reason = "release gate over untrusted translations of source safety text"
 
 [[rule]]
+path = "qa/"
+tier = "T1"
+component = "C-31"
+reason = "release QA matrix and C-37 information-site gate"
+
+[[rule]]
 path = "protocol/"
 tier = "T0"
 component = "formal-models"
