@@ -20,6 +20,7 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 from lint_io import CannotCheck, read, walk  # noqa: E402
@@ -36,6 +37,15 @@ EQUIV = {"content-security-policy", "onion-location"}
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
 STOP = "If you are on a work device or work network, stop here"
 FIRST = "Find this site's address without using a work device or work network"  # GC-43
+# The whole warning is fixed: text added before or after the two sentences could undo them.
+WARNING = (
+    "If you are on a work device or work network, stop here. Don't use a work computer, a work "
+    "phone or a work network for anything about a report. Find this site's address without "
+    'using a work device or work network. If you saw the address on a poster, card or intranet '
+    'page, write it down and type it into Tor Browser later, at home. Don\'t click a "speak up" '
+    'or "report a concern" link on a work computer: visiting that page from work can be '
+    'recorded, and that record can be compared with when a report arrives.'
+)
 ONION = re.compile(r"[a-z2-7]{56}\.onion")
 ONION_URL = re.compile(r"http://([a-z2-7]{56}\.onion)/[A-Za-z0-9._/-]*")
 # The look-behind gives one start per run of name characters, so matching stays linear.
@@ -66,6 +76,7 @@ CSS_VALUES = {
     "padding": re.compile(rf"{_EM}(?:[ \t\r\n]+{_EM}){{0,3}}"),
     "border": re.compile(r"(?:0?\.[1-4]\d?|0?\.5)em solid"),
 }
+STYLESHEET = "style.css"
 STATEMENT = ".well-known/candor/onion-address.json"
 SIGNATURE = STATEMENT + ".sig"
 PUBLISH_FILES = (".well-known/security.txt", STATEMENT, SIGNATURE)
@@ -179,8 +190,8 @@ class Page:
         if tag == "link":
             if attrs.get("rel") != "stylesheet":
                 self.errors.append("only <link rel=\"stylesheet\"> is allowed")
-            if not attrs.get("href", "").endswith(".css"):
-                self.errors.append("a stylesheet must be a .css file")
+            if attrs.get("href") != STYLESHEET:
+                self.errors.append(f"the only stylesheet is the .css file {STYLESHEET}")
 
     def end(self, tag):
         if not self.stack or self.stack[-1] != tag:
@@ -210,6 +221,8 @@ def check_page(text, template):
     errors = page.errors
     warning = " ".join("".join(page.warning).split()).replace("&#39;", "'")
     errors += [f"first warning lacks: {s}" for s in (STOP, FIRST) if s not in warning]
+    if warning != WARNING:
+        errors.append("the first warning differs from the required text")
     if page.charset != "utf-8":
         errors.append("no <meta charset=\"utf-8\">")
     if page.equiv.get("content-security-policy") != CSP:
@@ -235,7 +248,9 @@ def css_ok(text):
             allowed = CSS_VALUES.get(prop.strip(SPACE).lower())
             if not sep or not allowed or not allowed.fullmatch(value.strip(SPACE)):
                 return False
-    return re.sub(r"[^{}]*\{[^{}]*\}", "", text).strip(SPACE) == ""
+    # One "{" before each "}" and nothing after the last rule; linear in the size of the file.
+    *rules, tail = text.split("}")
+    return all(rule.count("{") == 1 for rule in rules) and not tail.strip(SPACE)
 
 
 def read_bytes(path, max_bytes):
@@ -315,7 +330,7 @@ def check(site, template=False):
         suffix = pathlib.PurePosixPath(rel).suffix
         if suffix == ".png" or rel == SIGNATURE:
             data = read_bytes(site / rel, MAX_PNG)
-            if not data:
+            if not data.strip():
                 errors.append(f"{rel}: empty")
             elif not binary_ok(rel, data):
                 errors.append(f"{rel}: not a plain PNG image or small detached signature "
@@ -329,6 +344,9 @@ def check(site, template=False):
             errors.append(f"{rel}: empty")
         if CONTROL.search(text):
             errors.append(f"{rel}: control character (not a plain text file)")
+        if any(unicodedata.category(c) == "Cf" for c in text):
+            errors.append(f"{rel}: invisible or direction-changing character")
+        visible = ""
         if suffix == ".html":
             found, where, visible = check_page(text, template)
             errors += [f"{rel}: {e}" for e in found]
@@ -338,7 +356,7 @@ def check(site, template=False):
                           "(it could hide or move the warning, or load something)")
         if template and (ONION.search(text) or EMAIL.search(text)):
             errors.append(f"{rel}: a template must not contain an onion or e-mail address")
-        if not template and PLACEHOLDER.search(text):
+        if not template and (PLACEHOLDER.search(text) or PLACEHOLDER.search(visible)):
             errors.append(f"{rel}: placeholder left")
     if not template:
         errors += [f"{f}: missing" for f in PUBLISH_FILES if f not in files]

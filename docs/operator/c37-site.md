@@ -67,7 +67,9 @@ The check is deliberately strict and refuses anything outside a small subset:
 
 - HTML: the elements and attributes the template uses, lowercase, double-quoted values, plain
   comments, and only the entities `&amp;` `&lt;` `&gt;` `&quot;` `&#39;`. The first warning may
-  hold only `p`, `strong` and `em`.
+  hold only `p`, `strong` and `em`, and its text must be exactly the template's: nothing added,
+  removed or reworded.
+- The only stylesheet is `style.css`. Invisible and direction-changing characters are refused.
 - CSS: `font-family`, `line-height`, `max-width`, `padding` and `border` with small values. No
   quotes, `url()` or `@` rules.
 - Files: text files, PNG images and the statement's signature.

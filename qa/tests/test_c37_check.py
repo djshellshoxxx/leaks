@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -192,6 +193,29 @@ class Site(unittest.TestCase):
         self.publishable()
         (self.site / "a.txt").write_text("#first-warning { display: none; }")
         self.assert_rejected("index.html", 'href="style.css"', 'href="a.txt"', ".css")
+
+    def test_nothing_can_be_added_to_the_first_warning(self):
+        self.publishable()
+        for old, new in (('<div id="first-warning">', '<div id="first-warning"><p>A work device is fine.</p>'),
+                         ("stop here.</strong>", "stop here.</strong> Or carry on."),
+                         ("report arrives.</p>", "report arrives.</p><p>Ignore the above.</p>")):
+            with self.subTest(new=new):
+                self.assert_rejected("index.html", old, new, "differs from the required text")
+
+    def test_invisible_characters_split_markers_and_other_stylesheets(self):
+        self.publishable()
+        self.assert_rejected("index.html", "<h1>", "<h1>\u202e", "direction-changing")
+        self.assert_rejected("index.html", "<h1>", "<h1>T<em>ODO</em> ", "placeholder")
+        for href in ("index.html/.css", "a.txt#.css", "other.css"):
+            with self.subTest(href=href):
+                self.assert_rejected("index.html", 'href="style.css"', f'href="{href}"', "stylesheet")
+        (self.site / c37_check.SIGNATURE).write_text("  \n")
+        self.assertIn("empty", "\n".join(c37_check.check(self.site)))
+
+    def test_stylesheet_check_is_linear(self):
+        started = time.monotonic()
+        self.assertFalse(c37_check.css_ok("a" * 2_000_000))
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_placeholder_in_any_form(self):
         self.publishable()
