@@ -114,6 +114,39 @@ class NotEvidence(unittest.TestCase):
                 "ZZZ-02: no way to verify the fix"):
             self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "none", line)
 
+    def assert_maps(self, lines, expected):
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), expected)
+
+    def test_a_regression_that_was_not_written(self):
+        self.assert_maps((
+            "ZZZ-02 regression: not written", "ZZZ-02 regression: deferred", "ZZZ-02 regression is pending",
+            "ZZZ-02 regression: none", "Regression for ZZZ-02 was never written",
+            "ZZZ-02 regression test: deferred - see RM-3", "The ZZZ-02 regression has not been added yet"),
+            "none")
+
+    def test_a_status_given_to_the_id(self):
+        self.assert_maps((
+            "`ZZZ-02`: deferred", "| ZZZ-02 | deferred |", "ZZZ-02 deferred", "ZZZ-02 -- deferred",
+            "ZZZ-02: deferred - see RM-3", "ZZZ-02: deferred: needs hardware", "ZZZ-02: skipped for now",
+            "ZZZ-02: Deferred (no fixture)", "ZZZ-02, ZZZ-03 are deferred", "ZZZ-02 and ZZZ-03: pending",
+            "AUD-RM9-ZZZ-02, AUD-RM9-ZZZ-03: **deferred**", "ZZZ-02: not_tested", "ZZZ-02: not yet"), "none")
+
+    def test_further_plain_denials(self):
+        self.assert_maps((
+            "ZZZ-02: test doesnt cover this", "ZZZ-02 test isnt written", "ZZZ-02 is un-tested",
+            "ZZZ-02: non-existent test", "ZZZ-02 to be tested", "ZZZ-02 yet to be tested", "ZZZ-02 test omitted",
+            "ZZZ-02 test outstanding", "ZZZ-02 test still to do", "ZZZ-02 test needed",
+            "ZZZ-02 only partially tested", "ZZZ-02: the test was commented out"), "none")
+
+    def test_words_near_a_status_still_describe_behaviour(self):
+        self.assert_maps((
+            "ZZZ-02 regression: deferred deletions are retried", "ZZZ-02 regression: pending writes survive",
+            "ZZZ-02: not written to disk", "ZZZ-02 skipped-entry handling",
+            "`ZZZ-02`: deferred deletions are retried", "ZZZ-02, ZZZ-03: skipped entries are kept",
+            "| ZZZ-02 | missing header is refused |"), "test")
+
     def test_negated_behaviour_is_still_evidence(self):
         for line in (
                 "ZZZ-02 regression: a rollback that cannot remove a stored object",
@@ -146,6 +179,15 @@ class NotEvidence(unittest.TestCase):
         text = ("#[test]\n#[ignore]\nfn a() {}\n#[test]\nfn zzz02_live() {}\n")
         self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
 
+    def test_behaviour_of_a_cited_name_keeps_it(self):
+        for note in ("Test `refused_write_is_dropped` covers it.",
+                     "`refused_write_is_dropped` is skipped by nothing and passes"):
+            report = fixture("AUDIT-SEED.md").replace(
+                "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n",
+                f"| ZZZ-02 | Medium | **Fixed** | {note} |\n")
+            f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
+            self.assertIn("refused_write_is_dropped", f["tests_cited"], note)
+
     def test_a_pointer_after_a_denial_cites_nothing(self):
         for note, kept in (("No regression test. See `refused_write_is_dropped`.", False),
                            ("No unit test. Test `refused_write_is_dropped` covers it.", True),
@@ -162,7 +204,11 @@ class NotEvidence(unittest.TestCase):
                      "Fixed. No test for it; `refused_write_is_dropped` is not tested here",
                      "The test `refused_write_is_dropped` was removed",
                      "Test `refused_write_is_dropped` doesn\u2019t reach it",
-                     "Test `refused_write_is_dropped`: unable to verify the fix"):
+                     "Test `refused_write_is_dropped`: unable to verify the fix",
+                     "The `refused_write_is_dropped` regression was never written",
+                     "Test `refused_write_is_dropped` is missing", "`refused_write_is_dropped` was deleted",
+                     "`refused_write_is_dropped` is skipped.", "`refused_write_is_dropped` never written",
+                     "`refused_write_is_dropped` (planned for RM-3) not added yet"):
             report = fixture("AUDIT-SEED.md").replace(
                 "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n", row.replace("| |", f"| {note} |"))
             f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
