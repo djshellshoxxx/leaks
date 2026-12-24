@@ -47,6 +47,21 @@ pub enum Origin {
     },
 }
 
+impl Origin {
+    /// Fixed-width tag bound into the confirmation challenge.
+    pub(crate) const fn tag(self) -> u8 {
+        match self {
+            Self::Server => 0,
+            Self::Desk {
+                independent_channel_member: false,
+            } => 1,
+            Self::Desk {
+                independent_channel_member: true,
+            } => 2,
+        }
+    }
+}
+
 /// Builder options.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -219,7 +234,7 @@ impl BundleBuilder {
 
     /// A self-test result.
     pub fn self_test(&mut self, record: SelfTestRecord) -> Result<Inclusion> {
-        if record.check.is_source_linked() || !self.in_window(record.scheduled_at) {
+        if record.is_source_linked() || !self.in_window(record.scheduled_at) {
             return Ok(Inclusion::Excluded);
         }
         insert(
@@ -229,7 +244,7 @@ impl BundleBuilder {
                 host: record.host.code(),
                 check: record.check.name(),
                 status: record.status.name(),
-                detail: record.detail.map(|d| d.name()),
+                detail: record.exportable_detail().map(|d| d.name()),
             },
         )?;
         Ok(Inclusion::Included)
@@ -247,6 +262,8 @@ impl BundleBuilder {
 
     /// An audit log record. Only allow-listed SYSTEM events are kept, at hour
     /// precision, without their order or multiplicity within the hour.
+    /// `host` is the host that emitted the record, not one that forwarded it:
+    /// the source-load rules depend on it.
     pub fn event(
         &mut self,
         host: HostRole,
@@ -256,7 +273,7 @@ impl BundleBuilder {
         if !self.log_host_allowed(host) || !self.in_window(at) {
             return Ok(Inclusion::Excluded);
         }
-        let Some(event) = events::allow(event) else {
+        let Some(event) = events::allow(host, event) else {
             return Ok(Inclusion::Excluded);
         };
         insert(
@@ -287,14 +304,15 @@ impl BundleBuilder {
         )
     }
 
-    /// A resource utilisation band. Queue fill follows source load and is left out.
+    /// A resource utilisation band of `host`. Queue fill and every intake band
+    /// follow source load and are left out.
     pub fn resource_band(
         &mut self,
         host: HostRole,
         resource: CapacityResource,
         band: PercentBucket,
     ) -> Result<Inclusion> {
-        if resource == CapacityResource::Queue {
+        if !events::capacity_exportable(host, resource) {
             return Ok(Inclusion::Excluded);
         }
         insert(

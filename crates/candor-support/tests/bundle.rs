@@ -188,6 +188,101 @@ fn source_linked_records_never_enter() {
     );
 }
 
+/// BE-073, 24 §9.2 class H: intake staging and disk fill follow source load,
+/// so no band of either is in a bundle, with or without intake logs.
+#[test]
+fn intake_load_never_enters() {
+    let mut b = builder(Options {
+        origin: Origin::Server,
+        include_intake_logs: true,
+    });
+    // The hourly upload curve: one reading per hour, at four hours.
+    for (h, detail) in [
+        (3, CheckDetail::DiskAtLeast50),
+        (2, CheckDetail::Disk30To50),
+        (1, CheckDetail::Disk20To30),
+        (0, CheckDetail::DiskAtLeast50),
+    ] {
+        let at = UtcMillis(NOW.0 - h * HOUR_MS);
+        let mut r = record(CheckId::DiskFree, at);
+        r.detail = Some(detail);
+        assert_eq!(b.self_test(r).unwrap(), Inclusion::Excluded);
+        for &resource in CapacityResource::ALL {
+            let e = AuditEvent::SysCapacity {
+                resource,
+                percent_bucket: PercentBucket::from_percent(60),
+            };
+            assert_eq!(
+                b.event(HostRole::Intake, at, &e).unwrap(),
+                Inclusion::Excluded
+            );
+        }
+        assert_eq!(
+            b.event(
+                HostRole::Intake,
+                at,
+                &health(Service::Core, HealthCheck::Disk)
+            )
+            .unwrap(),
+            Inclusion::Excluded
+        );
+    }
+    for &resource in CapacityResource::ALL {
+        assert_eq!(
+            b.resource_band(HostRole::Intake, resource, PercentBucket::from_percent(40))
+                .unwrap(),
+            Inclusion::Excluded
+        );
+    }
+    // A disk band attached to another intake check is dropped from the entry.
+    for &d in CheckDetail::ALL {
+        let mut r = record(CheckId::StorageHealth, NOW);
+        r.detail = Some(d);
+        assert_eq!(b.self_test(r).unwrap(), Inclusion::Included);
+    }
+    let text = b.finish(&canaries()).unwrap().preview().to_owned();
+    for banned in ["DISK", "sys.capacity", "storage.disk_free", "\"MEM\""] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
+    assert_eq!(json(&text)["resources"].as_array().unwrap().len(), 0);
+    assert_eq!(json(&text)["system_events"].as_array().unwrap().len(), 0);
+}
+
+/// The intake rule does not remove the same facts for other hosts.
+#[test]
+fn core_disk_and_memory_still_enter() {
+    let mut b = server();
+    let mut r = record(CheckId::DiskFree, NOW);
+    r.host = HostRole::Core;
+    assert_eq!(b.self_test(r).unwrap(), Inclusion::Included);
+    for resource in [CapacityResource::Disk, CapacityResource::Mem] {
+        let band = PercentBucket::from_percent(60);
+        assert_eq!(
+            b.resource_band(HostRole::Core, resource, band).unwrap(),
+            Inclusion::Included
+        );
+        let e = AuditEvent::SysCapacity {
+            resource,
+            percent_bucket: band,
+        };
+        assert_eq!(
+            b.event(HostRole::Core, NOW, &e).unwrap(),
+            Inclusion::Included
+        );
+    }
+    assert_eq!(
+        b.event(
+            HostRole::Core,
+            NOW,
+            &health(Service::Core, HealthCheck::Disk)
+        )
+        .unwrap(),
+        Inclusion::Included
+    );
+    let text = b.finish(&canaries()).unwrap().preview().to_owned();
+    assert!(text.contains("DISK_10_20"));
+}
+
 #[test]
 fn times_are_hours_without_order_or_multiplicity() {
     let a = health(Service::Core, HealthCheck::Database);
@@ -444,6 +539,43 @@ fn challenge_binds_recipient_and_content() {
     assert_eq!(challenge(0, 1), challenge(0, 1));
     assert_ne!(challenge(0, 1), challenge(1, 1));
     assert_ne!(challenge(0, 1), challenge(0, 2));
+}
+
+/// A touch approves the shown recipient label and origin, not only the key.
+#[test]
+fn challenge_binds_recipient_kind_and_origin() {
+    let pair = keypair();
+    let challenge = |origin, kind| {
+        let b = builder(Options {
+            origin,
+            include_intake_logs: false,
+        });
+        let mut op = Operator::no();
+        let out = b.finish(&canaries()).unwrap().seal(
+            &recipient(kind, &pair),
+            &mut op,
+            &mut Audit::default(),
+        );
+        assert_eq!(out.unwrap_err(), Error::Declined);
+        (op.seen[0].0.clone(), op.seen[0].2)
+    };
+    let desk = |independent_channel_member| Origin::Desk {
+        independent_channel_member,
+    };
+    let kinds = [
+        RecipientKind::Vendor,
+        RecipientKind::InternalSupport,
+        RecipientKind::Oversight,
+    ];
+    let mut seen = BTreeSet::new();
+    for kind in kinds {
+        assert!(seen.insert(challenge(Origin::Server, kind).1.hex()));
+    }
+    // Membership is not in the preview, so only the challenge can carry it.
+    let member = challenge(desk(true), RecipientKind::Vendor);
+    let other = challenge(desk(false), RecipientKind::Vendor);
+    assert_eq!(member.0, other.0);
+    assert_ne!(member.1, other.1);
 }
 
 #[test]

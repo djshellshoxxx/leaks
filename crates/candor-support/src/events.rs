@@ -5,7 +5,7 @@
 //! The default is exclusion: a catalogue variant added later is left out until
 //! it is listed here.
 
-use candor_log::codes::{CapacityResource, HealthCheck, Service};
+use candor_log::codes::{CapacityResource, HealthCheck, HostRole, Service};
 use candor_log::event::TimePolicy;
 use candor_log::field::Version;
 use candor_log::{AuditEvent, AuditField, EventClass};
@@ -57,8 +57,18 @@ pub(crate) fn version_parts(v: Version) -> [u16; 3] {
     [a, b, c]
 }
 
-/// The bundle form of `event`, or `None` if it must not leave the instance.
-pub(crate) fn allow(event: &AuditEvent) -> Option<SystemEvent> {
+/// Whether a capacity band of `host` may leave the instance. Intake memory
+/// holds the Tier W staging area and intake disk the stored envelopes, so every
+/// intake band follows source load, as queue fill does on any host (BE-073,
+/// 24 §9.2 class H, 20 §13). This is stricter than the general "resource
+/// bands" of 32 §8.
+pub(crate) fn capacity_exportable(host: HostRole, resource: CapacityResource) -> bool {
+    host != HostRole::Intake && resource != CapacityResource::Queue
+}
+
+/// The bundle form of `event` from `host`, or `None` if it must not leave the
+/// instance.
+pub(crate) fn allow(host: HostRole, event: &AuditEvent) -> Option<SystemEvent> {
     // Date-only events are those tied to imports or source load; they are
     // never given an hour, so they are not included at all.
     if event.class() != EventClass::System
@@ -110,6 +120,7 @@ pub(crate) fn allow(event: &AuditEvent) -> Option<SystemEvent> {
             if *service == Service::Relay
                 || *check_code == HealthCheck::RelaySchedule
                 || check_code.is_source_load_derived()
+                || (host == HostRole::Intake && *check_code == HealthCheck::Disk)
             {
                 return None;
             }
@@ -123,7 +134,7 @@ pub(crate) fn allow(event: &AuditEvent) -> Option<SystemEvent> {
             resource,
             percent_bucket,
         } => {
-            if *resource == CapacityResource::Queue {
+            if !capacity_exportable(host, *resource) {
                 return None;
             }
             SystemEvent::Capacity {

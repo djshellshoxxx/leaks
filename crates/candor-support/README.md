@@ -24,15 +24,22 @@ enumerated/boolean tokens; otherwise a keyed hash, or `ip-`/`onion-` pseudonym),
 rule ids and classes, self-test results, allow-listed SYSTEM events, service states and
 resource bands. `src/schema.rs` is the whole list. It has no field for free text.
 
-Times are truncated to the hour; order and repeats within an hour are dropped. Date-only,
-import-related, relay, queue and source-load records are left out, so no hour is attached to them.
-Intake logs are off unless `include_intake_logs` (ADVANCED).
+Times are truncated to the hour; order and repeats within an hour are dropped. Left out, so no
+hour is attached to them: date-only, import-related and relay records, source-load detectors, queue
+fill on every host, and every intake disk or memory reading (capacity bands and events, the
+`storage.disk_free` self-test, disk health events). Intake logs are off unless
+`include_intake_logs` (ADVANCED). The caller passes the host that emitted a record.
+
+The caller also passes the recipient kind, which decides RVW-C-13. Take it from the trusted key
+configuration, never from the key itself.
 
 ## Limits
 
 * This reduces what reaches support; it does not make a bundle safe to publish. An
-  hour-level service event can still hint at when an instance was busy.
-* The scan is pattern-based and misses unknown secret formats (32 §11 item 6).
+  hour-level service event can still hint at when an instance was busy, and core disk
+  bands grow with imports.
+* The scan is pattern-based and misses unknown secret formats (32 §11 item 6). A
+  passphrase with no label is found only if it was planted as a canary.
 * Key hashes hide values only while `bundle.key` stays with the operator.
 * HPKE base mode does not authenticate who made a bundle.
 * No file I/O and no network: writing `bundle.key`, deleting it after 30 days, reading logs
@@ -53,3 +60,6 @@ Intake logs are off unless `include_intake_logs` (ADVANCED).
    although §8 lists self-test results without exceptions (RVW-B-06, 24 §9.4).
 6. No staff names, hostnames or case ids can be offered at all, so the §8 replacement rules
    for them have nothing to act on.
+7. Spec conflict: §8 allows "self-test results" and "resource bands" in general, while BE-073
+   and 24 §9.2 (class H) allow no source-derived state finer than a global daily health band.
+   Intake disk and memory readings follow source load, so the stricter rule is applied.

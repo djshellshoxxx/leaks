@@ -20,9 +20,10 @@ pub struct ConfirmRequest<'a> {
     pub recipient: RecipientKind,
     /// Fingerprint of the recipient key.
     pub recipient_fingerprint: Digest,
-    /// SHA-256 over a domain tag, the fingerprint and the preview: the value
-    /// a FIDO2 confirmation signs, so a touch approves only this content for
-    /// this recipient.
+    /// SHA-256 over a domain tag, the recipient kind, the origin (with Desk
+    /// channel membership), the fingerprint and the preview: the value a FIDO2
+    /// confirmation signs, so a touch approves only this content for this key
+    /// under the label shown.
     pub challenge: Digest,
 }
 
@@ -107,6 +108,7 @@ impl PreparedBundle {
             recipient_fingerprint: fingerprint,
             challenge: Digest(sha256(&[
                 b"candor-support/v1/confirm",
+                &[recipient.kind().tag(), self.origin.tag()],
                 &fingerprint.0,
                 self.text.as_bytes(),
             ])),

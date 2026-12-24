@@ -10,6 +10,11 @@ use crate::error::{Error, Result};
 use crate::pseudonym::Digest;
 
 /// Who holds the private key.
+///
+/// This label is declared by the caller and decides the RVW-C-13 rule. The
+/// caller SHALL take it, together with the key, from the trusted configuration
+/// (`support.bundle.recipient`), never from a key file or anything the
+/// recipient supplies: the crate cannot tell a mislabelled key apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RecipientKind {
     /// The vendor.
@@ -18,6 +23,17 @@ pub enum RecipientKind {
     InternalSupport,
     /// An OVERSIGHT-designated key.
     Oversight,
+}
+
+impl RecipientKind {
+    /// Fixed-width tag bound into the confirmation challenge.
+    pub(crate) const fn tag(self) -> u8 {
+        match self {
+            Self::Vendor => 0,
+            Self::InternalSupport => 1,
+            Self::Oversight => 2,
+        }
+    }
 }
 
 /// A recipient public key.

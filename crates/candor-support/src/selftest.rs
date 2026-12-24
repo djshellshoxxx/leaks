@@ -69,9 +69,10 @@ names!(
 );
 
 impl CheckId {
-    /// Results that follow relay, import or source-load activity. They are
-    /// never put into a bundle, so no hour is ever attached to them
-    /// (32 §8, RVW-B-06, 24 §9.4).
+    /// Results that follow relay, import or source-load activity on any host.
+    /// They are never put into a bundle, so no hour is ever attached to them
+    /// (32 §8, RVW-B-06, 24 §9.4). [`SelfTestRecord::is_source_linked`] adds
+    /// the rules that depend on the host.
     #[must_use]
     pub const fn is_source_linked(self) -> bool {
         matches!(
@@ -142,4 +143,35 @@ pub struct SelfTestRecord {
     pub detail: Option<CheckDetail>,
     /// The agent's schedule time.
     pub scheduled_at: UtcMillis,
+}
+
+impl SelfTestRecord {
+    /// Whether the whole record must stay on the instance: a source-linked
+    /// check, or intake free disk space, which follows the stored envelopes
+    /// (BE-073, 24 §9.2 class H). This is stricter than the general "self-test
+    /// results" of 32 §8.
+    #[must_use]
+    pub fn is_source_linked(&self) -> bool {
+        self.check.is_source_linked()
+            || (self.host == HostRole::Intake && self.check == CheckId::DiskFree)
+    }
+
+    /// The detail that may leave: no intake disk band under any check id.
+    pub(crate) fn exportable_detail(&self) -> Option<CheckDetail> {
+        self.detail
+            .filter(|d| !(self.host == HostRole::Intake && d.is_disk_band()))
+    }
+}
+
+impl CheckDetail {
+    const fn is_disk_band(self) -> bool {
+        matches!(
+            self,
+            Self::DiskAtLeast50
+                | Self::Disk30To50
+                | Self::Disk20To30
+                | Self::Disk10To20
+                | Self::DiskUnder10
+        )
+    }
 }

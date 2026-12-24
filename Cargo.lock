@@ -431,6 +431,7 @@ dependencies = [
 name = "candor-support"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "candor-core",
  "candor-log",
  "hmac",
