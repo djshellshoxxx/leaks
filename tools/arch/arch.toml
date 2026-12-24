@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Input of tools/arch/arch_lint.py. `layer` is the 06 §5 application layer; `process` marks a
+# crate that is its own process (06 §6-§7), so another process may only link its client or
+# protocol code. `source` says where the assignment comes from; "judgement" means the specs
+# do not place the crate. Every workspace crate needs an entry.
+
+schema = 1
+
+[[crate]]
+name = "candor-intake-web"
+layer = "L2"
+process = true
+source = "06 §5 L2 'candor-web router' (C-06); §6 service candor-web"
+
+[[crate]]
+name = "candor-source-ui"
+layer = "L1"
+process = false
+source = "06 §5 L1 'Source Web HTML (C-06)'"
+
+[[crate]]
+name = "candor-sealer"
+layer = "L3"
+process = true
+source = "06 §5 L3 'Sealer (C-07)'; §6 service"
+
+[[crate]]
+name = "candor-case"
+layer = "L3"
+process = true
+source = "06 §5 L3 'Case service (C-10)'; §6 service"
+
+[[crate]]
+name = "candor-authz"
+layer = "L3"
+process = false
+source = "06 §5 L3 'Authz engine (C-22)'; §6 lists C-22 inside candor-case"
+
+[[crate]]
+name = "candor-auth"
+layer = "L3"
+process = true
+source = "06 §5 L3 'Auth service (C-21)'; §6 service"
+
+[[crate]]
+name = "candor-notify"
+layer = "L3"
+process = true
+source = "06 §5 L3 'Notification (C-23)'; §6 service"
+
+[[crate]]
+name = "candor-core"
+layer = "L4"
+process = false
+source = "06 §5 L4 'candor-core (C-11)'"
+
+[[crate]]
+name = "candor-safefs"
+layer = "L4"
+process = false
+source = "06 §5 L4 'candor-safefs'"
+
+[[crate]]
+name = "candor-log"
+layer = "L4"
+process = false
+source = "06 §5 L4 'candor-log typed logging'"
+
+[[crate]]
+name = "candor-intake-store"
+layer = "L5"
+process = true
+source = "06 §5 L5 'Intake Store (C-08)'; §6 service"
+
+[[crate]]
+name = "candor-case-db"
+layer = "L5"
+process = false
+source = "06 §5 L5 'Case DB (C-12)', access layer library"
+
+[[crate]]
+name = "candor-ekv"
+layer = "L5"
+process = true
+source = "06 §6 service candor-ekv (C-12 vault); layer is judgement, not in the §5 diagram"
+
+[[crate]]
+name = "candor-relay"
+layer = "L3"
+process = true
+source = "06 §6 service candor-relay (C-09); layer is judgement, not in the §5 diagram"
+
+[[crate]]
+name = "candor-worker"
+layer = "L3"
+process = true
+source = "06 §6 service candor-worker; layer is judgement, not in the §5 diagram"
+
+[[crate]]
+name = "candor-backup"
+layer = "L3"
+process = true
+source = "judgement: C-27 agent (07 §3 binary), not in 06 §5"
+
+[[crate]]
+name = "candor-retention"
+layer = "L3"
+process = false
+source = "judgement: retention state machine (domain logic), not in 06 §5"
+
+[[crate]]
+name = "candor-support"
+layer = "L3"
+process = false
+source = "judgement: support bundle builder (32 §8), not in 06 §5"
+
+[[crate]]
+name = "candor-desk-keystore"
+layer = "L4"
+process = false
+source = "judgement: C-15 key library, not the Desk UI of 06 §5 L1"
+
+[[crate]]
+name = "candor-limits"
+layer = "L4"
+process = false
+source = "judgement: typed constants library, not in 06 §5"
+
+[[crate]]
+name = "candor-memlock"
+layer = "L4"
+process = false
+source = "judgement: OS shim library (27 §12.1), not in 06 §5"
+
+[[crate]]
+name = "candor-safe-read"
+layer = "L4"
+process = false
+source = "judgement: host config-check reader, not in 06 §5"
+
+[[crate]]
+name = "candor-i18n-lint"
+layer = "tool"
+process = false
+source = "C-31 release gate; a build tool, not a runtime layer"
+
+# A [[deviation]] (from, to, rule = "AR007", date, reason, accepted_by) excuses one known
+# departure. It is a maintainer's decision: `accepted_by` names who took it. It is printed on
+# every run, and a record that excuses nothing is an error. None is recorded.

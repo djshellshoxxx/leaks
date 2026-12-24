@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Exceptions of tools/arch/rng_lint.py. A `dependency` entry names a manifest and a crate; a
+# `line` entry excuses one occurrence of exactly that line (comments stripped, trimmed).
+# An entry that excuses nothing is an error. Adding one is an RNG use change (27 §11).
+
+schema = 1
+
+# 04 §13.2 and crates/candor-core/SPEC-NOTES.md: dummy recipient slots expand a 32-byte seed,
+# itself derived by HKDF from the content key, into encapsulation randomness. It is a
+# deterministic expansion, not a source of randomness.
+[[allow]]
+path = "crates/candor-core/Cargo.toml"
+dependency = "rand_chacha"
+reason = "deterministic dummy-slot expansion (04 §13.2); also TestRng under cfg(test)"
+
+[[allow]]
+path = "crates/candor-core/src/slots.rs"
+line = "use rand_chacha::rand_core::{Rng as _, SeedableRng as _};"
+reason = "import for the dummy-slot expansion (04 §13.2)"
+
+[[allow]]
+path = "crates/candor-core/src/slots.rs"
+line = "let mut chacha = rand_chacha::ChaCha20Rng::from_seed(*r32);"
+reason = "dummy-slot expansion; r32 comes from HKDF over the content key (04 §13.2)"
