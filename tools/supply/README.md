@@ -20,6 +20,7 @@ python3 -m unittest discover -s tools/supply/tests
 ## Wiring into CI
 
 - Run the script and read its allow-list from the **base** revision. A change must not be able to edit the check or the list that judges it.
+- `signed_commits.py` refuses a shallow clone, so the job needs full history (`fetch-depth: 0`).
 - Cooldown: pass `--base-lock` (the base `Cargo.lock`) so only new or changed entries need a publication time. Pass `--security-fix NAME@VERSION` only after the `security-fix` label and diff review exist; the tool cannot verify either.
 
 ## Not built, or blocked
