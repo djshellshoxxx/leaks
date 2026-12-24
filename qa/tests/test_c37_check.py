@@ -249,6 +249,50 @@ class Site(unittest.TestCase):
                 self.assertEqual(c37_check.check(self.site), [])
                 (self.site / "index.html").write_text(original)
 
+    def test_address_split_by_an_element_is_still_checked(self):
+        """An <img> with alt="" takes no room, and a <br> only moves ".onion" down a line."""
+        self.publishable()
+        a, half = "z" * 56, "z" * 28
+        for new in (f'<p><code>{a}<img src="x.png" alt="">.onion</code></p>',
+                    f'<p><code>{a}.on<img alt="">ion</code></p>',
+                    f"<p>{a}<br>.onion</p>", f"<p>{a}.on<br>ion</p>", f"<p>{a}<br>\n.onion</p>",
+                    f"<p>{a.upper()}<br>.onion</p><p>Words</p>",
+                    f"<p>{half}<br>{half}.on<br>ion</p>"):
+            with self.subTest(new=new):
+                self.assert_rejected("index.html", "</main>", new + "</main>",
+                                     "not in the address statement")
+
+    def test_address_carried_by_alt_text_is_checked(self):
+        """A browser shows the alt text of an image that does not load, next to the page text."""
+        self.publishable()
+        a = "z" * 56
+        for new in (f'<p><img src="nope.png" alt="{a}">.onion</p>',
+                    f'<p><img src="nope.png" alt="{a}.on">ion</p>',
+                    f'<p>{a[:28]}<img src="nope.png" alt="{a[28:]}">.onion</p>'):
+            with self.subTest(new=new):
+                self.assert_rejected("index.html", "</main>", new + "</main>",
+                                     "not in the address statement")
+
+    def test_listed_address_split_by_an_element_passes(self):
+        self.publishable()
+        for new in (f'<p>Address<img src="x.png" alt="QR code">{ONION}</p>',
+                    f"<p>{ONION[:56]}<br>.onion</p><p>Words</p>"):
+            with self.subTest(new=new):
+                original = (self.site / "index.html").read_text()
+                self.edit("index.html", "</main>", new + "</main>")
+                self.assertEqual(c37_check.check(self.site), [])
+                (self.site / "index.html").write_text(original)
+
+    def test_paragraph_break_inside_the_first_warning(self):
+        """A <p> starts a new line: it can split a word, and needs no space around it."""
+        self.publishable()
+        for old, new in (("Don't use a work computer", "Do<p>n't use a work computer</p>"),
+                         ("stop here.", "st<p>op</p> here.")):
+            with self.subTest(new=new):
+                self.assert_rejected("index.html", old, new, "differs from the required text")
+        self.edit("index.html", "report.</p>\n<p>", "report.</p><p>")
+        self.assertEqual(c37_check.check(self.site), [])
+
     def test_stylesheet_check_is_linear(self):
         started = time.monotonic()
         self.assertFalse(c37_check.css_ok("a" * 2_000_000))
