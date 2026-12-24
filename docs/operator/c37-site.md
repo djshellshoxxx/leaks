@@ -1,0 +1,66 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# The information site (C-37)
+
+`c37/` is a static template for the public page that tells people how to report safely. It has
+no scripts, forms, cookies or third-party resources. It is **not publishable as it is**, and it
+cannot be completed today.
+
+## Why it cannot be completed yet
+
+Placeholders starting `TODO-NOT-BUILT-` need tools that do not exist. Do not fill them by hand.
+
+| Placeholder | Needs |
+|---|---|
+| `TODO-NOT-BUILT-WHO-READS-REPORTS`, `-DATE-GRANULARITY` | A generator that reads signed configuration (`specs/05`, GC-01) |
+| `TODO-NOT-BUILT-PROTECTION-PAGE` | Plain-language page generated from `specs/03` section 5 (ANON-013) |
+| `TODO-NOT-BUILT-LEGAL-COMPULSION-INVENTORY` | Per-release inventory (PRIV-002) |
+| `TODO-NOT-BUILT-QR-IMAGE` | A QR generator |
+| `TODO-NOT-BUILT-AT-TEST-RESULTS` | Assistive-technology test runs (`specs/26`) |
+
+The signed address statement (`specs/16` section 11.1) also has no signing tool. Text about the
+Candor Source App and its download link is left out because the app is not built.
+
+## Placeholders you supply
+
+`TODO-OPERATOR-*`: organisation label, onion address, verification words, info-site address,
+standby address, status text, external reporting channels (have counsel check them) and the
+accessibility statement. The template is English only and has had no translation, legal,
+readability or accessibility review.
+
+Also add `/.well-known/security.txt`, starting from
+`tools/release/templates/security.txt.operator.template`.
+
+## Hosting rules (`specs/17` section 4.11, `specs/16` section 11.3)
+
+- On no Candor host and in no Candor zone. No CDN, third-party proxy or WAF.
+- Access logs off, or at most 24 hours and aggregate only. No analytics.
+- HTTPS with HSTS. Send the same Content-Security-Policy as an HTTP header, plus
+  `frame-ancestors 'none'`, and an `Onion-Location` header.
+- For high-risk organisations (`specs/21` section 6.3, D1 or D2) and independent channels, host
+  it outside the organisation's own web stack.
+- Do not offer any download of the Source App or an installer there.
+- Record the hosting at go-live and re-attest it every quarter.
+
+## Publish the address safely
+
+Publish offline first (posters, cards, payslip inserts). On intranets use plain text, never a
+link, with "Don't open this at work. Copy it into Tor Browser at home." The full list is
+`specs/18` section 8.2.
+
+## Check the files
+
+Command: check the unedited template.
+
+```sh
+python3 qa/c37_check.py docs/operator/c37 --template
+```
+
+Command: check a filled-in copy before publishing.
+
+```sh
+python3 qa/c37_check.py /path/to/your/site && python3 tools/release/securitytxt_lint.py /path/to/your/site/.well-known/security.txt --operator
+```
+
+The check reads files only. It does not render the page, so look at the first screen yourself
+at 320 by 568 pixels: the work-device warning must be there. It does not test your server's
+headers or logs, or the statement's signature.

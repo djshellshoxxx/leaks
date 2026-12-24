@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Components every QA matrix cell needs (profile x Desk OS x locale).
+# built = false: `absent` paths must not exist. If one appears, testplan.py exits 2 until a
+# person updates this file. built = true: `present` paths must all exist.
+
+[[component]]
+id = "desk-app"
+built = false
+absent = ["crates/candor-desk"]
+reason = "Candor Desk application (C-15) is not built; only the keystore library exists"
+
+[[component]]
+id = "intake-daemons"
+built = false
+absent = [
+  "crates/candor-intake-daemons",
+  "crates/candor-intake-web/src/main.rs",
+  "crates/candor-sealer/src/main.rs",
+  "crates/candor-intake-store/src/main.rs",
+]
+reason = "intake web, sealer and store binaries are not built, so no intake runs"
+
+[[component]]
+id = "core-services"
+built = false
+absent = ["crates/candor-desk-api", "deploy/core"]
+reason = "core zone services (desk-api, core deployment) are not built"
