@@ -7,19 +7,19 @@
 use crate::types::{Entry, Value};
 
 /// Unit: min. Owner: 11-FRONTEND-SOURCE.md. ADR: ADR-034.
-pub const TIERW_SESSION_IDLE: u64 = 20;
+pub const TIERW_SESSION_IDLE_MINUTES: u64 = 20;
 
 /// Unit: h. Owner: 11-FRONTEND-SOURCE.md. ADR: ADR-034.
-pub const TIERW_SESSION_ABSOLUTE: u64 = 2;
+pub const TIERW_SESSION_ABSOLUTE_HOURS: u64 = 2;
 
 /// Unit: slots. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-033(1); ADR-030.
 pub const ENVELOPE_RECIPIENT_SLOTS: u64 = 16;
 
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-030; ADR-008.
-pub const MEMBER_EPOCH_LENGTH: u64 = 7;
+pub const MEMBER_EPOCH_LENGTH_DAYS: u64 = 7;
 
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-030; ADR-008.
-pub const MEMBER_EPOCH_DECRYPT_WINDOW: u64 = 14;
+pub const MEMBER_EPOCH_DECRYPT_WINDOW_DAYS: u64 = 14;
 
 /// Unit: epochs. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-030.
 pub const MEMBER_EPOCH_PREPUBLISH: u64 = 4;
@@ -37,10 +37,16 @@ pub const METRICS_CHANNEL_MIN_CASES: u64 = 3;
 pub const SOURCE_PASSPHRASE_WORDS: u64 = 10;
 
 /// Unit: MiB. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-046(7).
-pub const SOURCE_KDF_ARGON2ID_MEMORY: u64 = 64;
+pub const SOURCE_KDF_ARGON2ID_MEMORY_MIB: u64 = 64;
 
 /// Unit: iterations/lanes. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-046(7).
 pub const SOURCE_KDF_ARGON2ID_T_P: &str = "t=3, p=1";
+
+/// Parsed from [`SOURCE_KDF_ARGON2ID_T_P`]. Unit: iterations/lanes. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-046(7).
+pub const SOURCE_KDF_ARGON2ID_T_P_ITERATIONS: u64 = 3;
+
+/// Parsed from [`SOURCE_KDF_ARGON2ID_T_P`]. Unit: iterations/lanes. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-046(7).
+pub const SOURCE_KDF_ARGON2ID_T_P_LANES: u64 = 1;
 
 /// Unit: iterations. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-046(7).
 pub const SOURCE_KDF_FIPS_PBKDF2_ITERATIONS: u64 = 210000;
@@ -49,37 +55,46 @@ pub const SOURCE_KDF_FIPS_PBKDF2_ITERATIONS: u64 = 210000;
 pub const SOURCE_KDF_CONCURRENCY_SEMAPHORE: u64 = 4;
 
 /// Unit: KiB. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
-pub const MESSAGE_PADDING_BUCKET: u64 = 4;
+pub const MESSAGE_PADDING_BUCKET_KIB: u64 = 4;
 
 /// Unit: KiB. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
-pub const MESSAGE_MAX_SIZE: u64 = 64;
+pub const MESSAGE_MAX_SIZE_KIB: u64 = 64;
 
 /// Unit: KiB. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-006; ADR-011.
-pub const STREAM_CHUNK: u64 = 64;
+pub const STREAM_CHUNK_KIB: u64 = 64;
 
 /// Unit: ratio. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
 pub const ATTACHMENT_PADDING_RATIO: &str = "1.25";
 
+/// Parsed from [`ATTACHMENT_PADDING_RATIO`]. Unit: ratio. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
+pub const ATTACHMENT_PADDING_RATIO_NUM: u64 = 125;
+
+/// Parsed from [`ATTACHMENT_PADDING_RATIO`]. Unit: ratio. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
+pub const ATTACHMENT_PADDING_RATIO_DEN: u64 = 100;
+
 /// Unit: KiB. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-011.
-pub const ATTACHMENT_PADDING_MIN: u64 = 256;
+pub const ATTACHMENT_PADDING_MIN_KIB: u64 = 256;
 
 /// Unit: GiB (16 GiB EE only). Owner: 08-API.md. ADR: ADR-046(4).
-pub const UPLOAD_PER_FILE_CAP: u64 = 4;
+pub const UPLOAD_PER_FILE_CAP_GIB: u64 = 4;
 
 /// Unit: MiB. Owner: 08-API.md. ADR: ADR-046(4).
-pub const UPLOAD_CHUNK: u64 = 8;
+pub const UPLOAD_CHUNK_MIB: u64 = 8;
 
 /// Unit: h (Tier V, within one session; Tier W no resume). Owner: 08-API.md. ADR: ADR-046(4).
-pub const UPLOAD_RESUME_MAX: u64 = 24;
+pub const UPLOAD_RESUME_MAX_HOURS: u64 = 24;
 
 /// Unit: d. Owner: 19-BACKUPS-DR.md. ADR: ADR-033(3); ADR-044(4).
 pub const ERASURE_VAULT_BACKUP_RETENTION: &str = "≤14";
 
+/// Parsed from [`ERASURE_VAULT_BACKUP_RETENTION`]. Unit: d. Owner: 19-BACKUPS-DR.md. ADR: ADR-033(3); ADR-044(4).
+pub const ERASURE_VAULT_BACKUP_RETENTION_MAX_DAYS: u64 = 14;
+
 /// Unit: h. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(2).
-pub const DIRECTORY_TIME_LOCK: u64 = 72;
+pub const DIRECTORY_TIME_LOCK_HOURS: u64 = 72;
 
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(2).
-pub const DIRECTORY_TIME_LOCK_HIGH_GOV: u64 = 7;
+pub const DIRECTORY_TIME_LOCK_HIGH_GOV_DAYS: u64 = 7;
 
 /// Unit: slot. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(7).
 pub const DIRECTORY_PUBLICATION_SLOT: &str = "weekly";
@@ -87,17 +102,26 @@ pub const DIRECTORY_PUBLICATION_SLOT: &str = "weekly";
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(3).
 pub const NEW_MEMBER_KEY_WARNING: &str = "<7";
 
+/// Parsed from [`NEW_MEMBER_KEY_WARNING`]. Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(3).
+pub const NEW_MEMBER_KEY_WARNING_BELOW_DAYS: u64 = 7;
+
 /// Unit: witnesses. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(5).
 pub const WITNESS_COSIGNATURES: &str = "≥2 (≥1 external)";
 
+/// Parsed from [`WITNESS_COSIGNATURES`]. Unit: witnesses. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(5).
+pub const WITNESS_COSIGNATURES_MIN: u64 = 2;
+
+/// Parsed from [`WITNESS_COSIGNATURES`]. Unit: witnesses. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-036(5).
+pub const WITNESS_COSIGNATURES_MIN_EXTERNAL: u64 = 1;
+
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-047(4).
-pub const DIRECTORY_SNAPSHOT_MAX_AGE: u64 = 7;
+pub const DIRECTORY_SNAPSHOT_MAX_AGE_DAYS: u64 = 7;
 
 /// Unit: h. Owner: 17-INFRASTRUCTURE.md. ADR: ADR-047(4); ADR-035(3).
-pub const CONFIDENTIAL_VM_ATTESTATION_REFRESH: u64 = 24;
+pub const CONFIDENTIAL_VM_ATTESTATION_REFRESH_HOURS: u64 = 24;
 
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-035(2).
-pub const OPERATOR_STATEMENT_CADENCE: u64 = 30;
+pub const OPERATOR_STATEMENT_CADENCE_DAYS: u64 = 30;
 
 /// Unit: imports/day. Owner: 07-BACKEND.md. ADR: ADR-038(1).
 pub const RELAY_IMPORT_SCHEDULE: &str = "4×/day fixed times (HIGH/GOV 1×/day)";
@@ -108,14 +132,23 @@ pub const STAFF_NOTIFICATION_DIGEST: &str = "daily fixed time";
 /// Unit: d (random). Owner: 07-BACKEND.md. ADR: ADR-038(4).
 pub const DELAYED_DELIVERY_RANGE: &str = "1–3";
 
+/// Parsed from [`DELAYED_DELIVERY_RANGE`]. Unit: d (random). Owner: 07-BACKEND.md. ADR: ADR-038(4).
+pub const DELAYED_DELIVERY_RANGE_LOW_DAYS: u64 = 1;
+
+/// Parsed from [`DELAYED_DELIVERY_RANGE`]. Unit: d (random). Owner: 07-BACKEND.md. ADR: ADR-038(4).
+pub const DELAYED_DELIVERY_RANGE_HIGH_DAYS: u64 = 3;
+
 /// Unit: d pending + dual approval. Owner: 07-BACKEND.md. ADR: ADR-038(6).
-pub const UNDECRYPTABLE_ENVELOPE_REJECTION: u64 = 14;
+pub const UNDECRYPTABLE_ENVELOPE_REJECTION_DAYS: u64 = 14;
 
 /// Unit: d. Owner: 04-CRYPTOGRAPHY.md. ADR: ADR-039.
-pub const REPLY_RETRIEVAL_WINDOW: u64 = 30;
+pub const REPLY_RETRIEVAL_WINDOW_DAYS: u64 = 30;
 
 /// Unit: h. Owner: 09-DATABASE.md. ADR: ADR-039.
 pub const REPLY_HEADER_DIGEST_RETENTION: &str = "≤24";
+
+/// Parsed from [`REPLY_HEADER_DIGEST_RETENTION`]. Unit: h. Owner: 09-DATABASE.md. ADR: ADR-039.
+pub const REPLY_HEADER_DIGEST_RETENTION_MAX_HOURS: u64 = 24;
 
 /// Unit: envelopes/h. Owner: 07-BACKEND.md. ADR: ADR-047(3).
 pub const CHAFF_RATE: &str = "mean 1 per 2 h per channel";
@@ -126,8 +159,11 @@ pub const COI_TAG_PADDING: u64 = 8;
 /// Unit: members. Owner: 14-CASE-MANAGEMENT.md. ADR: ADR-037(1).
 pub const TRIAGE_SET_MIN_MEMBERS: &str = "≥2";
 
+/// Parsed from [`TRIAGE_SET_MIN_MEMBERS`]. Unit: members. Owner: 14-CASE-MANAGEMENT.md. ADR: ADR-037(1).
+pub const TRIAGE_SET_MIN_MEMBERS_MIN: u64 = 2;
+
 /// Unit: d. Owner: 15-AUTHENTICATION-AUTHORIZATION.md. ADR: ADR-044(1).
-pub const KEYWRAP_DELETION_COOLING_OFF: u64 = 7;
+pub const KEYWRAP_DELETION_COOLING_OFF_DAYS: u64 = 7;
 
 /// Unit: members. Owner: 14-CASE-MANAGEMENT.md. ADR: ADR-044(2).
 pub const MIN_RECIPIENTS: u64 = 2;
@@ -135,27 +171,30 @@ pub const MIN_RECIPIENTS: u64 = 2;
 /// Unit: h. Owner: 33-RELEASE-UPDATE-SECURITY.md. ADR: ADR-040.
 pub const EMERGENCY_RELEASE_COOLING: &str = "≥2";
 
-/// Unit: bytes. Owner: 11-FRONTEND-SOURCE.md. ADR: ADR-011; RVW-A-21.
-pub const PAGE_SIZE_CLASS_P1: u64 = 65536;
+/// Parsed from [`EMERGENCY_RELEASE_COOLING`]. Unit: h. Owner: 33-RELEASE-UPDATE-SECURITY.md. ADR: ADR-040.
+pub const EMERGENCY_RELEASE_COOLING_MIN_HOURS: u64 = 2;
 
 /// Unit: bytes. Owner: 11-FRONTEND-SOURCE.md. ADR: ADR-011; RVW-A-21.
-pub const PAGE_SIZE_CLASS_P2: u64 = 131072;
+pub const PAGE_SIZE_CLASS_P1_BYTES: u64 = 65536;
+
+/// Unit: bytes. Owner: 11-FRONTEND-SOURCE.md. ADR: ADR-011; RVW-A-21.
+pub const PAGE_SIZE_CLASS_P2_BYTES: u64 = 131072;
 
 /// Unit: s (SAFE range 2–6 s). Owner: 11-FRONTEND-SOURCE.md. ADR: RVW-A-21.
-pub const LOGIN_LATENCY_FLOOR: u64 = 3;
+pub const LOGIN_LATENCY_FLOOR_SECONDS: u64 = 3;
 
 /// Every entry of `tools/constants.json`, in registry order.
 pub const REGISTRY: &[Entry] = &[
     Entry {
         name: "tierw_session_idle",
-        value: Value::Int(TIERW_SESSION_IDLE),
+        value: Value::Int(TIERW_SESSION_IDLE_MINUTES),
         unit: "min",
         owner_doc: "11-FRONTEND-SOURCE.md",
         adr: "ADR-034",
     },
     Entry {
         name: "tierw_session_absolute",
-        value: Value::Int(TIERW_SESSION_ABSOLUTE),
+        value: Value::Int(TIERW_SESSION_ABSOLUTE_HOURS),
         unit: "h",
         owner_doc: "11-FRONTEND-SOURCE.md",
         adr: "ADR-034",
@@ -169,14 +208,14 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "member_epoch_length",
-        value: Value::Int(MEMBER_EPOCH_LENGTH),
+        value: Value::Int(MEMBER_EPOCH_LENGTH_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-030; ADR-008",
     },
     Entry {
         name: "member_epoch_decrypt_window",
-        value: Value::Int(MEMBER_EPOCH_DECRYPT_WINDOW),
+        value: Value::Int(MEMBER_EPOCH_DECRYPT_WINDOW_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-030; ADR-008",
@@ -218,7 +257,7 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "source_kdf_argon2id_memory",
-        value: Value::Int(SOURCE_KDF_ARGON2ID_MEMORY),
+        value: Value::Int(SOURCE_KDF_ARGON2ID_MEMORY_MIB),
         unit: "MiB",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-046(7)",
@@ -246,21 +285,21 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "message_padding_bucket",
-        value: Value::Int(MESSAGE_PADDING_BUCKET),
+        value: Value::Int(MESSAGE_PADDING_BUCKET_KIB),
         unit: "KiB",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-011",
     },
     Entry {
         name: "message_max_size",
-        value: Value::Int(MESSAGE_MAX_SIZE),
+        value: Value::Int(MESSAGE_MAX_SIZE_KIB),
         unit: "KiB",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-011",
     },
     Entry {
         name: "stream_chunk",
-        value: Value::Int(STREAM_CHUNK),
+        value: Value::Int(STREAM_CHUNK_KIB),
         unit: "KiB",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-006; ADR-011",
@@ -274,28 +313,28 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "attachment_padding_min",
-        value: Value::Int(ATTACHMENT_PADDING_MIN),
+        value: Value::Int(ATTACHMENT_PADDING_MIN_KIB),
         unit: "KiB",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-011",
     },
     Entry {
         name: "upload_per_file_cap",
-        value: Value::Int(UPLOAD_PER_FILE_CAP),
+        value: Value::Int(UPLOAD_PER_FILE_CAP_GIB),
         unit: "GiB (16 GiB EE only)",
         owner_doc: "08-API.md",
         adr: "ADR-046(4)",
     },
     Entry {
         name: "upload_chunk",
-        value: Value::Int(UPLOAD_CHUNK),
+        value: Value::Int(UPLOAD_CHUNK_MIB),
         unit: "MiB",
         owner_doc: "08-API.md",
         adr: "ADR-046(4)",
     },
     Entry {
         name: "upload_resume_max",
-        value: Value::Int(UPLOAD_RESUME_MAX),
+        value: Value::Int(UPLOAD_RESUME_MAX_HOURS),
         unit: "h (Tier V, within one session; Tier W no resume)",
         owner_doc: "08-API.md",
         adr: "ADR-046(4)",
@@ -309,14 +348,14 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "directory_time_lock",
-        value: Value::Int(DIRECTORY_TIME_LOCK),
+        value: Value::Int(DIRECTORY_TIME_LOCK_HOURS),
         unit: "h",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-036(2)",
     },
     Entry {
         name: "directory_time_lock_high_gov",
-        value: Value::Int(DIRECTORY_TIME_LOCK_HIGH_GOV),
+        value: Value::Int(DIRECTORY_TIME_LOCK_HIGH_GOV_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-036(2)",
@@ -344,21 +383,21 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "directory_snapshot_max_age",
-        value: Value::Int(DIRECTORY_SNAPSHOT_MAX_AGE),
+        value: Value::Int(DIRECTORY_SNAPSHOT_MAX_AGE_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-047(4)",
     },
     Entry {
         name: "confidential_vm_attestation_refresh",
-        value: Value::Int(CONFIDENTIAL_VM_ATTESTATION_REFRESH),
+        value: Value::Int(CONFIDENTIAL_VM_ATTESTATION_REFRESH_HOURS),
         unit: "h",
         owner_doc: "17-INFRASTRUCTURE.md",
         adr: "ADR-047(4); ADR-035(3)",
     },
     Entry {
         name: "operator_statement_cadence",
-        value: Value::Int(OPERATOR_STATEMENT_CADENCE),
+        value: Value::Int(OPERATOR_STATEMENT_CADENCE_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-035(2)",
@@ -386,14 +425,14 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "undecryptable_envelope_rejection",
-        value: Value::Int(UNDECRYPTABLE_ENVELOPE_REJECTION),
+        value: Value::Int(UNDECRYPTABLE_ENVELOPE_REJECTION_DAYS),
         unit: "d pending + dual approval",
         owner_doc: "07-BACKEND.md",
         adr: "ADR-038(6)",
     },
     Entry {
         name: "reply_retrieval_window",
-        value: Value::Int(REPLY_RETRIEVAL_WINDOW),
+        value: Value::Int(REPLY_RETRIEVAL_WINDOW_DAYS),
         unit: "d",
         owner_doc: "04-CRYPTOGRAPHY.md",
         adr: "ADR-039",
@@ -428,7 +467,7 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "keywrap_deletion_cooling_off",
-        value: Value::Int(KEYWRAP_DELETION_COOLING_OFF),
+        value: Value::Int(KEYWRAP_DELETION_COOLING_OFF_DAYS),
         unit: "d",
         owner_doc: "15-AUTHENTICATION-AUTHORIZATION.md",
         adr: "ADR-044(1)",
@@ -449,21 +488,21 @@ pub const REGISTRY: &[Entry] = &[
     },
     Entry {
         name: "page_size_class_p1",
-        value: Value::Int(PAGE_SIZE_CLASS_P1),
+        value: Value::Int(PAGE_SIZE_CLASS_P1_BYTES),
         unit: "bytes",
         owner_doc: "11-FRONTEND-SOURCE.md",
         adr: "ADR-011; RVW-A-21",
     },
     Entry {
         name: "page_size_class_p2",
-        value: Value::Int(PAGE_SIZE_CLASS_P2),
+        value: Value::Int(PAGE_SIZE_CLASS_P2_BYTES),
         unit: "bytes",
         owner_doc: "11-FRONTEND-SOURCE.md",
         adr: "ADR-011; RVW-A-21",
     },
     Entry {
         name: "login_latency_floor",
-        value: Value::Int(LOGIN_LATENCY_FLOOR),
+        value: Value::Int(LOGIN_LATENCY_FLOOR_SECONDS),
         unit: "s (SAFE range 2–6 s)",
         owner_doc: "11-FRONTEND-SOURCE.md",
         adr: "RVW-A-21",

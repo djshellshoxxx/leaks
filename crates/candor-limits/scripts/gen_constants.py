@@ -3,14 +3,21 @@
 """Generate crates/candor-limits/src/generated.rs from tools/constants.json.
 
 Integer values become `u64` constants. Every other value (ratios, ranges,
-units with text) becomes a `&str` constant holding the exact registry text.
-The `REGISTRY` table links each entry to its typed constant, so
-tests/registry_drift.rs fails whenever the JSON and the Rust values disagree.
+text) becomes a `&str` constant holding the exact registry text; where that text
+has a mechanical numeric shape (bound, range, decimal ratio, `t=N, p=M`) the
+parsed numbers are emitted as extra `u64` constants. A numeric constant whose
+registry unit is a time or size carries the unit in its name (`_KIB`, `_DAYS`).
+tests/registry_drift.rs renders the expected file from the JSON on its own and
+compares it byte for byte with the committed one, so a change to the output
+format here needs the same change there.
+
+Unknown registry fields and unknown units stop the generator (fail closed).
 
 Usage:
   python3 crates/candor-limits/scripts/gen_constants.py          # write
   python3 crates/candor-limits/scripts/gen_constants.py --check  # exit 1 if stale
-The output is rustfmt-stable, so no cargo fmt pass is needed after regenerating.
+lib.rs marks the generated module `#[rustfmt::skip]`, so `cargo fmt` never
+rewrites the output.
 """
 import json
 import pathlib
@@ -24,6 +31,29 @@ OUT = CRATE / "src" / "generated.rs"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 INT_RE = re.compile(r"(0|[1-9][0-9]*)")
 REQUIRED = ("name", "value", "unit", "owner_doc", "adr")
+# Fields read only by tools/constants_lint.py; they carry no value for code.
+LINT_ONLY = ("conflict_patterns", "required_patterns", "exclude_line_patterns", "style_patterns")
+# Keyed by the first word of the registry unit.
+UNIT_SUFFIX = {
+    "min": "_MINUTES", "h": "_HOURS", "d": "_DAYS", "s": "_SECONDS",
+    "KiB": "_KIB", "MiB": "_MIB", "GiB": "_GIB", "bytes": "_BYTES",
+}
+UNITLESS = frozenset((
+    "slots", "epochs", "count", "period", "cases/month", "EFF", "iterations/lanes",
+    "iterations", "derivations", "ratio", "slot", "witnesses", "imports/day",
+    "schedule", "envelopes/h", "tags/case", "members",
+))
+NUM = r"(0|[1-9][0-9]*)"
+# Text shapes with an unambiguous numeric reading: (pattern, name suffixes).
+SHAPES = (
+    (re.compile("≥" + NUM), ("_MIN",)),
+    (re.compile("≤" + NUM), ("_MAX",)),
+    (re.compile("<" + NUM), ("_BELOW",)),
+    (re.compile(NUM + "–" + NUM), ("_LOW", "_HIGH")),
+    (re.compile(f"≥{NUM} \\(≥{NUM} external\\)"), ("_MIN", "_MIN_EXTERNAL")),
+    (re.compile(f"t={NUM}, p={NUM}"), ("_ITERATIONS", "_LANES")),
+)
+DECIMAL_RE = re.compile(NUM + r"\.([0-9]+)")
 U64_MAX = 2**64 - 1
 
 HEADER = """\
@@ -46,42 +76,86 @@ def rust_str(text):
     return f'"{escaped}"'
 
 
-def generate():
-    entries = json.loads(REGISTRY.read_text(encoding="utf-8"))
+def unit_suffix(name, unit):
+    """Name suffix for a time or size unit, empty for a unitless one."""
+    word = unit.split(" ")[0]
+    if word in UNIT_SUFFIX:
+        return UNIT_SUFFIX[word]
+    if word in UNITLESS:
+        return ""
+    raise SystemExit(f"gen_constants: {name}: unknown unit {unit!r}; classify it in this script")
+
+
+def shape_parts(value):
+    """(name suffix, number) pairs parsed from a text value; empty for free text."""
+    decimal = DECIMAL_RE.fullmatch(value)
+    if decimal:
+        whole, frac = decimal.groups()
+        return [("_NUM", int(whole + frac)), ("_DEN", 10 ** len(frac))]
+    for pattern, suffixes in SHAPES:
+        match = pattern.fullmatch(value)
+        if match:
+            return [(sfx, int(group)) for sfx, group in zip(suffixes, match.groups())]
+    return []
+
+
+def u64_const(doc, ident, number):
+    if number > U64_MAX:
+        raise SystemExit(f"gen_constants: {ident} exceeds u64")
+    return f"{doc}\npub const {ident}: u64 = {number};"
+
+
+def check_entry(entry, seen):
+    for key in REQUIRED:
+        if not isinstance(entry.get(key), str):
+            raise SystemExit(f"gen_constants: entry {entry.get('name')!r} lacks {key}")
+    name = entry["name"]
+    unknown = sorted(set(entry) - set(REQUIRED) - set(LINT_ONLY))
+    if unknown:
+        raise SystemExit(f"gen_constants: {name}: unknown registry field(s) {unknown}")
+    if not NAME_RE.fullmatch(name) or name in seen:
+        raise SystemExit(f"gen_constants: bad or duplicate name {name!r}")
+    seen.add(name)
+
+
+def render_consts(entry):
+    """Rust constant items for one entry, plus its REGISTRY value expression."""
+    name, value = entry["name"], entry["value"]
+    ident = name.upper()
+    about = f"Unit: {entry['unit']}. Owner: {entry['owner_doc']}. ADR: {entry['adr']}."
+    doc = f"/// {about}"
+    suffix = unit_suffix(name, entry["unit"])
+    if INT_RE.fullmatch(value):
+        return [u64_const(doc, ident + suffix, int(value))], f"Value::Int({ident}{suffix})"
+    consts = [f"{doc}\npub const {ident}: &str = {rust_str(value)};"]
+    derived = f"/// Parsed from [`{ident}`]. {about}"
+    consts += [u64_const(derived, ident + sfx + suffix, n) for sfx, n in shape_parts(value)]
+    return consts, f"Value::Text({ident})"
+
+
+def table_row(entry, ref):
+    return (
+        "    Entry {\n"
+        f"        name: {rust_str(entry['name'])},\n"
+        f"        value: {ref},\n"
+        f"        unit: {rust_str(entry['unit'])},\n"
+        f"        owner_doc: {rust_str(entry['owner_doc'])},\n"
+        f"        adr: {rust_str(entry['adr'])},\n"
+        "    },"
+    )
+
+
+def generate(entries):
     if not isinstance(entries, list):
         raise SystemExit("gen_constants: constants.json must be a JSON array")
     seen = set()
     consts = []
     table = []
     for entry in entries:
-        for key in REQUIRED:
-            if not isinstance(entry.get(key), str):
-                raise SystemExit(f"gen_constants: entry {entry.get('name')!r} lacks {key}")
-        name = entry["name"]
-        if not NAME_RE.fullmatch(name) or name in seen:
-            raise SystemExit(f"gen_constants: bad or duplicate name {name!r}")
-        seen.add(name)
-        ident = name.upper()
-        doc = f"/// Unit: {entry['unit']}. Owner: {entry['owner_doc']}. ADR: {entry['adr']}."
-        value = entry["value"]
-        if INT_RE.fullmatch(value):
-            number = int(value)
-            if number > U64_MAX:
-                raise SystemExit(f"gen_constants: {name} exceeds u64")
-            consts.append(f"{doc}\npub const {ident}: u64 = {number};")
-            ref = f"Value::Int({ident})"
-        else:
-            consts.append(f"{doc}\npub const {ident}: &str = {rust_str(value)};")
-            ref = f"Value::Text({ident})"
-        table.append(
-            "    Entry {\n"
-            f"        name: {rust_str(name)},\n"
-            f"        value: {ref},\n"
-            f"        unit: {rust_str(entry['unit'])},\n"
-            f"        owner_doc: {rust_str(entry['owner_doc'])},\n"
-            f"        adr: {rust_str(entry['adr'])},\n"
-            "    },"
-        )
+        check_entry(entry, seen)
+        items, ref = render_consts(entry)
+        consts += items
+        table.append(table_row(entry, ref))
     table_doc = "/// Every entry of `tools/constants.json`, in registry order."
     return (
         HEADER
@@ -94,10 +168,10 @@ def generate():
 
 
 def main(argv):
-    text = generate()
+    text = generate(json.loads(REGISTRY.read_text(encoding="utf-8")))
     if "--check" in argv:
-        current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if current != text:
+        current = OUT.read_bytes() if OUT.exists() else b""
+        if current != text.encode("utf-8"):
             print(f"gen_constants: {OUT} is stale; run without --check", file=sys.stderr)
             return 1
         return 0

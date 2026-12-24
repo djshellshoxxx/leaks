@@ -5,6 +5,8 @@
 //! `scripts/gen_constants.py`; do not edit it by hand. `types` holds the
 //! hand-written registry types. `tests/registry_drift.rs` fails on any drift.
 
+// rustfmt would rewrap long registry values and make the file look stale.
+#[rustfmt::skip]
 mod generated;
 mod types;
 
