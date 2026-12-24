@@ -20,6 +20,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import unicodedata
 
@@ -28,6 +29,8 @@ import wordlist_rules as rules
 
 ATTESTATIONS = ("no_homophones", "no_offensive_words", "common_vocabulary")
 MIN_REVIEWERS = 2
+# TODO as its own token ("TODO", "TODO-name", "todo_1"), not inside a name such as "Todorova".
+_PLACEHOLDER = re.compile(r"(?<![^\W\d_])todo(?![^\W\d_])", re.I)
 
 
 def parse_list(text):
@@ -47,10 +50,10 @@ def parse_list(text):
 def _key(value):
     """Comparison key of a name or organisation: spacing, case and invisible characters
     cannot make one reviewer count as two. "" for anything that is not a filled-in string."""
-    if not isinstance(value, str) or "TODO" in value.upper():
+    if not isinstance(value, str):
         return ""
-    visible = (c for c in unicodedata.normalize("NFKC", value) if not rules.invisible(c))
-    return " ".join("".join(visible).casefold().split())
+    visible = "".join(c for c in unicodedata.normalize("NFKC", value) if not rules.invisible(c))
+    return "" if _PLACEHOLDER.search(visible) else " ".join(visible.casefold().split())
 
 
 def reviewer_problems(reviewers):

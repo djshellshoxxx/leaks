@@ -89,6 +89,12 @@ class NotEvidence(unittest.TestCase):
                 self.assertEqual(r["findings"][1]["mapping"], "none", text)
                 self.assertEqual(r["not_counted"][0]["file"], rel)
 
+    def test_more_phrasings_that_deny_a_test(self):
+        for line in ("this does not cover ZZZ-02", "it doesn't yet exercise ZZZ-02", "no coverage for ZZZ-02",
+                     "FIXME ZZZ-02: write a test", "ZZZ-02 still needs a test", "ZZZ-02 lacks a test",
+                     "this fails to cover ZZZ-02", "this is not testing ZZZ-02", "ZZZ-02 cannot test this"):
+            self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "none", line)
+
     def test_behaviour_that_sounds_like_a_denial_still_counts(self):
         text = "// AUD-RM9-ZZZ-02: while restore-pending, the entry is skipped and not written\n"
         self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
@@ -108,6 +114,16 @@ class NotEvidence(unittest.TestCase):
     def test_the_test_after_an_ignored_one_counts(self):
         text = ("#[test]\n#[ignore]\nfn a() {}\n#[test]\nfn zzz02_live() {}\n")
         self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
+
+    def test_a_pointer_after_a_denial_cites_nothing(self):
+        for note, kept in (("No regression test. See `refused_write_is_dropped`.", False),
+                           ("No unit test. Test `refused_write_is_dropped` covers it.", True),
+                           ("See `refused_write_is_dropped`.", True)):
+            report = fixture("AUDIT-SEED.md").replace(
+                "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n",
+                f"| ZZZ-02 | Medium | **Fixed** | {note} |\n")
+            f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
+            self.assertEqual("refused_write_is_dropped" in f["tests_cited"], kept, note)
 
     def test_audit_text_that_denies_a_test_cites_nothing(self):
         row = "| ZZZ-02 | Medium | **Fixed** | |\n"

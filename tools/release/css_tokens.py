@@ -16,9 +16,9 @@ from toolpath import CannotCheck
 _STRING = r""""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"""
 _STRINGS = re.compile(_STRING)
 _COMMENT = re.compile(rf"({_STRING})|/\*.*?\*/", re.S)  # a "/*" inside a string is not a comment
-_VAR = re.compile(r"var\(\s*(--[\w-]+)")
+_VAR = re.compile(r"var\(\s*(--[\w-]+)", re.I)  # function names ignore case, tokens do not
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(")
+_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(", re.I)
 _WORD = re.compile(r"(?<![\w-])[a-zA-Z]+(?![\w(-])")
 _NAMED = frozenset("""aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
 blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue

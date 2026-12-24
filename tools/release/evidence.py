@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Decides which parts of a file or an audit line can count as regression-test evidence.
 
-Fails closed: text that says something is not covered, commented-out tests and skipped or
-ignored tests are not evidence. Line-based and textual, like the reports that use it.
+Text that says something is not covered, commented-out tests and skipped or ignored tests are
+not evidence. Line-based and textual, like the reports that use it. Denials are recognised only
+in the English phrasings matched below, so this does not fail closed on free text: other wording,
+or a denial on another line, still counts. A match that only describes behaviour is dropped too.
 """
 import re
 
@@ -13,8 +15,17 @@ from test_map import NOT_COVERED_RE
 
 # "Regression test: none", "no test covers this": denials that NOT_COVERED_RE does not match.
 _NO_TEST = re.compile(r"(?i)\btests?\b\**\s*:\s*\**\s*(?:none|no|n/a)\b|\b(?:no|without)\s+(?:\w+\s+){0,2}tests?\b")
+# "does not cover", "fails to test", "no coverage", "still needs a test", "FIXME".
+_DENIAL = re.compile(
+    r"(?i)(?:(?:\b(?:not|never|cannot)|n't)\s+(?:\w+\s+){0,2}(?:covers?|covering|tests?|testing|exercises?|exercising)"
+    r"|\bfail(?:s|ed|ing)?\s+to\s+(?:\w+\s+)?(?:cover|test|exercise)"
+    r"|\b(?:no|without)\s+(?:\w+\s+){0,2}coverage"
+    r"|\b(?:lack|need)(?:s|ed|ing)?\s+(?:\w+\s+){0,3}(?:tests?|coverage)"
+    r"|\b(?:fixme|tbd))\b")
 # Audit lines only; in a code comment "never reached" usually describes behaviour.
-_NOT_COVERING = re.compile(r"(?i)(?:\b(?:not|never)|n't)\s+(?:\w+\s+){0,2}(?:covers?|tests?|exercises?|reach(?:es)?)\b")
+_NOT_COVERING = re.compile(r"(?i)(?:\b(?:not|never)|n't)\s+(?:\w+\s+){0,2}reach(?:es)?\b")
+# "No regression test. See `x`.": the pointer belongs to the denial before it.
+_POINTER = re.compile(r"(?i)^\W*(?:see|compare|refer to)\b")
 # NOT_COVERED_RE also matches descriptions of behaviour ("restore-pending", "a bad entry is
 # skipped"). Such a line denies coverage only if it says so outright or speaks about tests.
 _OUTRIGHT = re.compile(
@@ -39,14 +50,18 @@ def _blank(chunk):
 
 
 def says_not_covered(line):
-    return bool(_NO_TEST.search(line)
+    return bool(_NO_TEST.search(line) or _DENIAL.search(line)
                 or NOT_COVERED_RE.search(line) and (_OUTRIGHT.search(line) or _ABOUT_TESTS.search(line)))
 
 
 def affirmed(line):
-    """An audit line without the clauses that deny a test."""
-    return "; ".join(c for c in _CLAUSE.split(line)
-                     if not (says_not_covered(c) or _NOT_COVERING.search(c)))
+    """An audit line without the clauses that deny a test, or that only point on from one."""
+    kept, denied = [], False
+    for c in _CLAUSE.split(line):
+        denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or denied and _POINTER.match(c))
+        if not denied:
+            kept.append(c)
+    return "; ".join(kept)
 
 
 def _comment_lines_above(text, start):

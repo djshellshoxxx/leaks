@@ -69,6 +69,12 @@ class Seeded(unittest.TestCase):
                    "@media (forced-colors:active){a{color:CanvasText;outline-color:Highlight}}")
         self.assertEqual(themes(allowed)[2], [])
 
+    def test_function_names_ignore_case(self):
+        for value in ("RGB(0 0 0)", "Rgba(0,0,0,.5)", "HSL(0 0% 0%)", "OKLCH(0% 0 0)", "Color-Mix(in srgb,x,y)"):
+            problems = themes(":root{--fg:#000}a{color:%s}" % value)[2]
+            self.assertTrue(any("literal colour" in p for p in problems), (value, problems))
+        self.assertIn("var(--nope) is used but not defined", themes(":root{--fg:#000}a{color:VAR(--nope)}")[2])
+
     def test_removed_or_thin_focus_outline_is_a_warning(self):
         for declaration in ("outline:none", "outline:0", "outline:2px solid var(--fg)", "outline-style:none"):
             warnings = contrast.check(":root{--fg:#000}:focus{%s}" % declaration, ())[2]

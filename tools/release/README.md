@@ -47,8 +47,9 @@ word per line, or the dice format `11111<TAB>word`; `#` starts a comment line.
 ## Limits
 
 - The regression map and the gate map match text. They run no test, and they cannot show
-  that a test failed before its fix. An empty test body counts, and a denial of coverage is
-  recognised only on the same line as the finding id.
+  that a test failed before its fix. An empty test body counts. A denial of coverage is
+  recognised only on the same line as the finding id and only in the English phrasings listed in
+  `evidence.py`; other wording counts as evidence.
 - The regression map reads audit reports as written. A finding whose status it cannot read
   is reported, not assumed closed.
 - The contrast pair table is written by hand. A new colour token with no pair is an error,

@@ -130,6 +130,17 @@ class Admission(unittest.TestCase):
             self.assertIn("has 1", pair(("J Doe", "Acme"), (twin, "Other")), ascii(twin))
         self.assertEqual(pair(("J Doe", "Acme"), ("R Roe", "Acme"), ("P Poe", "Other")), "")
 
+    def test_only_the_placeholder_token_is_refused(self):
+        def problems(name, organisation):
+            return judge(self.text, record(self.text, reviewers=[
+                {"name": n, "organisation": o, "native_speaker": True}
+                for n, o in (("J Doe", "Acme"), (name, organisation))]))
+
+        self.assertEqual(problems("M Todorova", "Todos Ltd"), [])
+        for placeholder in ("TODO", "todo: name", "TODO-X", "TODO_1", "<TODO>", "TO\u200bDO"):
+            self.assertTrue(problems(placeholder, "Other"), ascii(placeholder))
+            self.assertTrue(problems("R Roe", placeholder), ascii(placeholder))
+
     def test_mechanical_only_cannot_admit(self):
         with tree({"l.txt": self.text, "r.json": json.dumps(record(self.text))}) as root:
             out = io.StringIO()
