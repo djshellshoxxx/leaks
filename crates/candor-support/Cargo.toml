@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-support"
+version = "0.1.0"
+description = "Candor support bundle builder (32 §8): closed allow-list schema, per-bundle HMAC pseudonyms, canary abort, operator preview, encryption to one recipient"
+license = "AGPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+candor-core = { path = "../candor-core", version = "=0.1.0" }
+candor-log = { path = "../candor-log", version = "=0.1.0" }
+# Same pinned versions as candor-core and candor-log; see README "Deviations".
+hmac = { version = "=0.13.0", default-features = false }
+sha2 = { version = "=0.11.0", default-features = false }
+serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "=1.0.149", default-features = false, features = ["std"] }
+zeroize = { version = "=1.8.2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

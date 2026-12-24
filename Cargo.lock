@@ -428,6 +428,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "candor-support"
+version = "0.1.0"
+dependencies = [
+ "candor-core",
+ "candor-log",
+ "hmac",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "zeroize",
+]
+
+[[package]]
 name = "candor-worker"
 version = "0.1.0"
 

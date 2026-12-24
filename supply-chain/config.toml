@@ -67,6 +67,9 @@ criteria = "safe-to-deploy"
 [policy.candor-source-ui]
 criteria = "safe-to-deploy"
 
+[policy.candor-support]
+criteria = "safe-to-deploy"
+
 [policy.candor-worker]
 criteria = "safe-to-deploy"
 
