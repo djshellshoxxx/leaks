@@ -12,11 +12,14 @@ import re
 
 RUST_TOKEN_RE = re.compile(
     r"""
-    (?P<line>//[^\n]*)
+    # rustc drops a first line "#!..." unless it opens an attribute. A comment
+    # after "#!" is left as code rather than guessed at.
+    (?P<shebang>\A\ufeff?\#!(?![\s\u200e\u200f]*(?:\[|/[/*]))[^\n]*)
+  | (?P<line>//[^\n]*)
   | (?P<block>/\*)
   | (?P<raw>\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes))
   | (?P<string>[bc]?"(?:\\.|[^"\\])*")
-  | (?P<char>b?'(?:\\[^']*|[^'\\])')
+  | (?P<char>b?'(?:\\[^\n][^'\n]*|[^'\\\n])')
     """,
     re.S | re.X,
 )
@@ -34,11 +37,15 @@ ITEM_RE = re.compile(
     re.X,
 )
 # Pulls a file in under a name this reader cannot resolve.
-REDIRECT_RE = re.compile(r"\binclude\s*!|#!?\s*\[\s*(?:cfg_attr\b[^\]]*)?\bpath\s*=")
+REDIRECT_RE = re.compile(r"\binclude\s*!|#!?\s*\[\s*(?:r#)?(?:cfg_attr\b[^\]]*\b)?path\s*=")
+INLINE_MOD_RE = re.compile(r"\bmod\s+(?:r#)?(\w+)\s*\{")
+# Rust whitespace that Python's `\s` does not match.
+MARKS = str.maketrans("\u200e\u200f", "  ")
 
 
 def strip_rust(source: str) -> str:
     """Remove comments and literal contents, keeping line breaks."""
+    source = source.removeprefix("\ufeff").translate(MARKS)
     out: list[str] = []
     pos = 0
     while True:
@@ -88,19 +95,27 @@ def attributes(code: str) -> list[tuple[int, int, bool, str]]:
 
 
 def _item_end(code: str, start: int) -> int:
-    """End of the item beginning at `start`: its `;` or its closing brace."""
+    """End of the item beginning at `start`: its `;` or its closing brace, and
+    never past the delimiter that encloses it."""
     depth = 0
     for i in range(start, len(code)):
         c = code[i]
-        if c in "([":
+        if depth == 0 and c == "{":
+            return _closing(code, i, "{", "}")
+        if c in "([{":
             depth += 1
-        elif c in ")]":
+        elif c in ")]}":
+            if depth == 0:
+                return i
             depth -= 1
         elif depth == 0 and c == ";":
             return i + 1
-        elif depth == 0 and c == "{":
-            return _closing(code, i, "{", "}")
     return len(code)
+
+
+def _nested(code: str, at: int) -> bool:
+    """Whether `at` lies inside any pair of delimiters."""
+    return any(code.count(a, 0, at) != code.count(b, 0, at) for a, b in ("{}", "()", "[]"))
 
 
 def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
@@ -109,12 +124,15 @@ def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
     modules: list[str] = []
     attrs = attributes(code)
     i = 0
+    head = 0  # end of the inner attributes that open the file
     while i < len(attrs):
         start, end, inner, text = attrs[i]
         if inner:
-            before = code[:start]
-            if TEST_ATTR_RE.match(text) and before.count("{") == before.count("}"):
-                regions.append((0, len(code)))
+            # Only these cover the whole file; any other stays production code.
+            if not code[head:start].strip():
+                head = end
+                if TEST_ATTR_RE.match(text):
+                    regions.append((0, len(code)))
             i += 1
             continue
         group = [text]
@@ -125,11 +143,15 @@ def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
         i += 1
         if not any(TEST_ATTR_RE.match(t) for t in group) or not ITEM_RE.match(code, end):
             continue
+        # After `<`, `,`, `(` and the like it is a generic parameter, a macro
+        # argument or an expression, which `_item_end` cannot bound. `$(` opens a
+        # macro repetition, which may hold whole items.
+        if (before := code[:start].rstrip()) and before[-1] not in "{};]" and not before.endswith("$("):
+            continue
         item = _item_end(code, end)
         regions.append((start, item))
         # Only a top-level declaration without `path` names a file we can find.
-        nested = code.count("{", 0, start) != code.count("}", 0, start)
-        if not nested and not any("path=" in t for t in group):
+        if not _nested(code, start) and not any("path=" in t for t in group):
             if m := MOD_RE.match(code[end:item].strip()):
                 modules.append(m.group(1))
     return regions, modules
@@ -139,12 +161,15 @@ def _module_target(base: str, name: str) -> tuple[str, str]:
     return f"{base}/{name}.rs", f"{base}/{name}/"
 
 
-def test_only_files(sources: dict[str, str]) -> set[str]:
-    """Files reached only through a `#[cfg(test)] mod name;` declaration.
+def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = frozenset()) -> set[str]:
+    """Files reached only through a `#[cfg(test)] mod name;` declaration, and
+    files that are test code from top to bottom.
 
-    A file that production code also declares is not test-only, and nothing
-    declared that way is while production code uses `#[path]` or `include!`."""
-    whole: set[tuple[str, str]] = set()
+    A file that production code also declares is not test-only, nor is one of
+    `roots` (files Cargo compiles by itself) through a declaration. While
+    production code uses `#[path]` or `include!`, only the latter files are."""
+    whole: set[str] = set()
+    trees: set[str] = set()  # directories below a whole-test file
     declared: set[tuple[str, str]] = set()
     scanned = {path: test_regions(code) for path, code in sources.items()}
     for path, (regions, modules) in scanned.items():
@@ -152,12 +177,15 @@ def test_only_files(sources: dict[str, str]) -> set[str]:
         if posixpath.basename(path) not in ("lib.rs", "main.rs", "mod.rs"):
             base = path.removesuffix(".rs")
         if (0, len(sources[path])) in regions:
-            whole.add((path, path.removesuffix(".rs") + "/"))
+            whole.add(path)
+            trees.add(path.removesuffix(".rs") + "/")
         declared.update(_module_target(base, name) for name in modules)
     while True:
-        prefixes = whole | declared
-        tests = {p for p in sources for exact, tree in prefixes if p == exact or p.startswith(tree)}
+        named = whole | ({exact for exact, _ in declared} - roots)
+        below = tuple(trees | {tree for _, tree in declared})
+        tests = {p for p in sources if p in named or (p.startswith(below) and p not in roots)}
         shipped: set[tuple[str, str]] = set()
+        redirected = False
         for path, code in sources.items():
             if path in tests:
                 continue
@@ -166,12 +194,19 @@ def test_only_files(sources: dict[str, str]) -> set[str]:
             for a, b in regions:
                 live[a:b] = " " * (b - a)
             live_code = "".join(live)
-            if REDIRECT_RE.search(live_code):
-                shipped |= declared
+            redirected = redirected or REDIRECT_RE.search(live_code) is not None
+            # An inline module takes the directory of a test module of that name.
+            names = MOD_DECL_RE.findall(live_code) + [
+                m.group(1) for m in INLINE_MOD_RE.finditer(live_code) if not _nested(live_code, m.start())
+            ]
             # A crate root may sit anywhere, so try both places a child can be.
-            for name in MOD_DECL_RE.findall(live_code):
+            for name in names:
                 for base in (posixpath.dirname(path), path.removesuffix(".rs")):
                     shipped.add(_module_target(base, name))
-        if not declared & shipped:
+        if redirected:
+            shipped |= declared
+        if not declared & shipped and not (redirected and trees):
             return tests
         declared -= shipped
+        if redirected:
+            trees = set()

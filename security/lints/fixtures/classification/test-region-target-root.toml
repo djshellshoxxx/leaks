@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A file a manifest ships as a binary is not test-only.
+expect = ["LW004"]
+messages = ['vectors.rs:1 allows clippy::unwrap_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "candor-app"
+[lints]
+workspace = true
+[[bin]]
+name = "v"
+path = "src/vectors.rs"
+'''
+"crates/candor-app/src/lib.rs" = '''
+#[cfg(test)]
+mod vectors;
+'''
+"crates/candor-app/src/vectors.rs" = '''
+#![allow(clippy::unwrap_used)]
+'''
