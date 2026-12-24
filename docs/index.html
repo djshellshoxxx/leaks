@@ -30,16 +30,16 @@
     <div class="card"><h3>Conflict-of-interest aware</h3><p>Anyone a report concerns is excluded before encryption, so they never hold a key that can open it.</p></div>
     <div class="card"><h3>Minimal metadata</h3><p>No IP addresses, browser details or exact submission times are stored or logged. Audit logs record staff actions, not sources.</p></div>
     <div class="card"><h3>Isolated intake</h3><p>The internet-facing zone holds only ciphertext; the internal case zone pulls from it and nothing flows back.</p></div>
-    <div class="card"><h3>Audited step by step</h3><p>Every component is reviewed by an independent auditor before it is integrated; findings and decisions are published in the repository.</p></div>
+    <div class="card"><h3>Reviewed step by step</h3><p>Finished components are checked in internal AI-assisted audits, not by human or external auditors; findings and decisions are published in the repository.</p></div>
   </div>
 
   <h2 id="status">Status</h2>
   <table>
     <tr><th>Area</th><th>State</th></tr>
     <tr><td>Research and specifications</td><td>Complete draft: 41 documents, 56 architecture decisions, three adversarial reviews</td></tr>
-    <tr><td>Core libraries (crypto, safe file handling, audit log, source interface)</td><td>Built; each passed an independent security audit</td></tr>
-    <tr><td>Intake zone (sealer, intake store, server configuration)</td><td>Built; each passed an independent security audit</td></tr>
-    <tr><td>Intake web service</td><td>Built; passed an independent security audit</td></tr>
+    <tr><td>Core libraries (crypto, safe file handling, audit log, source interface)</td><td>Built; internal AI-assisted audit only</td></tr>
+    <tr><td>Intake zone (sealer, intake store, server configuration)</td><td>Built; internal AI-assisted audit only</td></tr>
+    <tr><td>Intake web service</td><td>Built; internal AI-assisted audit only</td></tr>
     <tr><td>Internal case zone (database layer, permissions engine)</td><td>Started, not finished</td></tr>
     <tr><td>Recipient desktop app, document viewer, operations tooling, source app</td><td>Not started</td></tr>
     <tr><td>External cryptography review</td><td>Required before any release</td></tr>

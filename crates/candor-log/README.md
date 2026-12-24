@@ -52,7 +52,7 @@ log.tick()?;                                          // at least every 5 minute
 The event schema has no general free-text message payload and uses sealed
 field types. This narrows accidental data exposure, but **does not prove that
 all arbitrary strings or source metadata are impossible to log**: the
-independent audit identified constructor/field laundering, diagnostic and
+internal AI-assisted audit identified constructor/field laundering, diagnostic and
 lint-enforcement gaps in its dated scope. Verify the current code and close
 remaining audit findings before making an operational privacy claim. Tests
 under `tests/ui/` and `tests/not_loggable.rs` are design evidence, not a
