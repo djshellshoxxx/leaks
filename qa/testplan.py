@@ -39,6 +39,12 @@ FEATURE = re.compile(r"feature/[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 LOCALE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 
 
+def has_binary(crate):
+    """Any binary target cargo would build: [[bin]], src/main.rs or src/bin/."""
+    manifest = tomllib.loads(read(crate / "Cargo.toml"))
+    return "bin" in manifest or any((crate / "src" / n).exists() for n in ("main.rs", "bin"))
+
+
 def components(root):
     """Reasons of the unbuilt components, after checking the claims against the tree."""
     data = tomllib.loads(read(root / "qa" / "components.toml"))
@@ -53,12 +59,18 @@ def components(root):
         seen.append(cid)
         key = "present" if built else "absent"
         keys = {"id", "built", key} | (set() if built else {"reason"})
-        paths = row.get(key)
-        if set(row) != keys or not isinstance(paths, list) or not paths:
+        optional = set() if built else {"no_binary"}
+        paths, crates = row.get(key), row.get("no_binary", [])
+        if set(row) - optional != keys or not isinstance(paths, list) or not paths \
+                or not isinstance(crates, list):
             raise CannotCheck(f"components.toml: {cid}: needs exactly {sorted(keys)}")
-        for rel in paths:
+        for rel in paths + crates:
             if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/"):
                 raise CannotCheck(f"components.toml: {cid}: bad path")
+        for rel in crates:
+            if has_binary(root / rel):
+                raise CannotCheck(f"components.toml is stale: {cid}: {rel} has a binary target")
+        for rel in paths:
             if (root / rel).exists() != built:
                 state = "is missing" if built else "now exists"
                 raise CannotCheck(f"components.toml is stale: {cid}: {rel} {state}")

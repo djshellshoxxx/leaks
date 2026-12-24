@@ -33,8 +33,10 @@ Also add `/.well-known/security.txt`, starting from
 ## Hosting rules (`specs/17` section 4.11, `specs/16` section 11.3)
 
 - On no Candor host and in no Candor zone. No CDN, third-party proxy or WAF.
-- Access logs off, or at most 24 hours and aggregate only. No analytics.
-- HTTPS with HSTS. Send the same Content-Security-Policy as an HTTP header, plus
+- Access logs off. No analytics. This follows META-024 (`specs/03`) and `specs/16` section
+  11.3. `specs/17` section 4.11 still allows up to 24 hours of aggregate logs; the two
+  disagree, so use the stricter rule.
+- HTTPS with HSTS preload (`specs/16` section 11.3). Send the same Content-Security-Policy as an HTTP header, plus
   `frame-ancestors 'none'`, and an `Onion-Location` header.
 - For high-risk organisations (`specs/21` section 6.3, D1 or D2) and independent channels, host
   it outside the organisation's own web stack.
@@ -60,6 +62,17 @@ Command: check a filled-in copy before publishing.
 ```sh
 python3 qa/c37_check.py /path/to/your/site && python3 tools/release/securitytxt_lint.py /path/to/your/site/.well-known/security.txt --operator
 ```
+
+The check is deliberately strict and refuses anything outside a small subset:
+
+- HTML: the elements and attributes the template uses, lowercase, double-quoted values, plain
+  comments, and only the entities `&amp;` `&lt;` `&gt;` `&quot;` `&#39;`. The first warning may
+  hold only `p`, `strong` and `em`.
+- CSS: `font-family`, `line-height`, `max-width`, `padding` and `border` with small values. No
+  quotes, `url()` or `@` rules.
+- Files: text files, PNG images and the statement's signature.
+- Before publishing: every page has the same `Onion-Location`, and every onion address shown is
+  listed as active or standby in `onion-address.json`.
 
 The check reads files only. It does not render the page, so look at the first screen yourself
 at 320 by 568 pixels: the work-device warning must be there. It does not test your server's

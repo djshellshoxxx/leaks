@@ -6,6 +6,7 @@ import json
 import pathlib
 import sys
 import tempfile
+import tomllib
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -186,6 +187,37 @@ class CannotCheck(Tree):
                     text.replace("- Date: 2026-12-24", "- Date: 2026-12-24\n- Date: 2026-12-24")):
             self.plan.write_text(bad)
             self.assert_2("check")
+
+
+class Binaries(Tree):
+    """A binary added anywhere cargo looks must stop the "not built" claim."""
+
+    def test_no_binary(self):
+        crate = self.root / "crates" / "c"
+        (crate / "src").mkdir(parents=True)
+        manifest = '[package]\nname = "c"\n'
+        (crate / "Cargo.toml").write_text(manifest)
+        self.components(text=toml(False).replace('reason = "desk-app missing"',
+                                                 'reason = "desk-app missing"\nno_binary = ["crates/c"]'))
+        self.assertEqual(self.run_tool("generate")[0], 0)
+        for rel, text in (("src/bin/c.rs", "fn main() {}"), ("src/main.rs", "fn main() {}"),
+                          ("Cargo.toml", manifest + '[[bin]]\nname = "c"\npath = "tools/c.rs"\n')):
+            with self.subTest(rel=rel):
+                path = crate / rel
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text)
+                code, out = self.run_tool("check")
+                self.assertEqual(code, 2, out)
+                self.assertIn("has a binary target", out)
+                path.unlink()
+                (crate / "Cargo.toml").write_text(manifest)
+        (crate / "Cargo.toml").unlink()
+        self.assertEqual(self.run_tool("check")[0], 2)
+
+    def test_real_components_watch_every_intake_crate(self):
+        data = tomllib.loads((testplan.ROOT / "qa" / "components.toml").read_text())
+        watched = {p for row in data["component"] for p in row.get("no_binary", [])}
+        self.assertEqual(watched, {f"crates/candor-{n}" for n in ("intake-web", "sealer", "intake-store")})
 
 
 class ThisTree(unittest.TestCase):

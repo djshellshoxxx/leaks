@@ -30,8 +30,8 @@ python3 qa/testplan.py check --version 1.0.0-rc.1 --prs prs.json
 
 The matrix is CE-SINGLE and CE-HARDENED, by Desk on Linux, macOS and Windows, by the source UI
 locales in the tree. `components.toml` says which components are not built; those cells are
-`not-applicable` with the reason. When a listed path appears, the tool exits 2 until the file
-is updated.
+`not-applicable` with the reason. When a listed path appears, or a listed crate gains a binary
+target, the tool exits 2 until the file is updated.
 
 **Today every cell is not-applicable and `check` fails**: nothing can be tested, so no release
 can pass. No plan is committed because there is no release candidate.

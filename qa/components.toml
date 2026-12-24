@@ -2,6 +2,8 @@
 # Components every QA matrix cell needs (profile x Desk OS x locale).
 # built = false: `absent` paths must not exist. If one appears, testplan.py exits 2 until a
 # person updates this file. built = true: `present` paths must all exist.
+# no_binary (built = false only): these crates must have a Cargo.toml and no binary target
+# ([[bin]], src/main.rs or src/bin/).
 
 [[component]]
 id = "desk-app"
@@ -12,12 +14,8 @@ reason = "Candor Desk application (C-15) is not built; only the keystore library
 [[component]]
 id = "intake-daemons"
 built = false
-absent = [
-  "crates/candor-intake-daemons",
-  "crates/candor-intake-web/src/main.rs",
-  "crates/candor-sealer/src/main.rs",
-  "crates/candor-intake-store/src/main.rs",
-]
+absent = ["crates/candor-intake-daemons"]
+no_binary = ["crates/candor-intake-web", "crates/candor-sealer", "crates/candor-intake-store"]
 reason = "intake web, sealer and store binaries are not built, so no intake runs"
 
 [[component]]
