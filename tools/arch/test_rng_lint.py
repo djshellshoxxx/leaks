@@ -147,6 +147,59 @@ class RngLint(unittest.TestCase):
             self.assertEqual(self.codes(files={rel: flag}), ["RN004"], rel)
         self.assertEqual(self.codes(files={"docs/a.md": flag}), [])
 
+    def test_spaced_and_split_paths(self):
+        for body in ["use rand ::fill;", "rand :: fill(&mut b);", "rand\n::fill(&mut b);",
+                     "rand::\n    fill(&mut b);", "rand\n// c\n::fill(&mut b);", "use ::rand;",
+                     "pub use ::rand as r;", "use\n::rand;", "use {std, rand};", "use ::{rand as r};",
+                     "use openssl::{\n    rand,\n};", "use std::collections::{\n    hash_map::RandomState,\n};"]:
+            self.assertEqual(self.codes(f"pub fn f() {{\n{body}\n}}\n"), ["RN002"], body)
+        # A local `mod rand` stays usable however the path is laid out.
+        self.assertEqual(self.codes("mod rand;\npub use self ::rand :: fill;\nfn g() {\n    rand\n::f(); }\n"), [])
+
+    def test_c_library_randomness(self):
+        for call in ["RAND_bytes(p, n)", "ffi::RAND_priv_bytes(p, n)", "RAND_pseudo_bytes(p, n)",
+                     "RAND_bytes_ex(c, p, n, 0)"]:
+            self.assertEqual(self.codes(f"pub fn f() {{\n    unsafe {{ {call}; }}\n}}\n"), ["RN002"], call)
+
+    def test_suffixed_generator_crates(self):
+        for name in ["xorshift-rs", "xorshift128plus", "simple_xoshiro256", "mt19937-64", "fastrand2"]:
+            self.assertEqual(self.codes(deps=f'{name} = "=1.0.0"'), ["RN001"], name)
+        for name in ["ring-buffer", "xorshifting"]:
+            self.assertEqual(self.codes(deps=f'{name} = "=1.0.0"'), [], name)
+
+    def test_renamed_include_cannot_be_followed(self):
+        for source in ['use std::include as inc;\ninc!("h.inc");\n',
+                       'pub(crate) use core::{\n    include as inc,\n};\n']:
+            with self.assertRaises(CannotCheck, msg=source):
+                self.codes(source)
+        for source in ['#[cfg(test)]\nmod t { use std::include as inc; }\n', "fn f(include: u8) { let _ = include as u64; }\n",
+                       "// use std::include as inc;\n"]:
+            self.assertEqual(self.codes(source), [], source)
+
+    def test_concatenated_device_path(self):
+        for expr in ['concat!("/dev/","urandom")', 'concat!(\n    "/dev/",\n    r"random",\n)',
+                     "concat!(\"/dev/\", 'u', \"random\")", 'concat!("/de", /* "x" */ "v/urandom")',
+                     'concat!(concat!("/dev", "/"), "urandom")']:
+            self.assertEqual(self.codes(f"const P: &str = {expr};\n"), ["RN003"], expr)
+        for source in ['const P: &str = concat!("/dev/", "null");\n',
+                       '#[cfg(test)]\nmod t { const P: &str = concat!("/dev/", "urandom"); }\n',
+                       '// concat!("/dev/", "urandom")\n']:
+            self.assertEqual(self.codes(source), [], source)
+
+    def test_path_dependency_outside_the_scanned_crates(self):
+        package = '[package]\nname = "h"\n'
+        for target in ["../../vendor/h", "../x/fuzz", "../../../outside", "/opt/h"]:
+            deps = f'h = {{ path = "{target}" }}'
+            files = {"vendor/h/Cargo.toml": package, "crates/x/fuzz/Cargo.toml": package}
+            for kind in ["dependencies", "build-dependencies", 'target."cfg(unix)".dependencies']:
+                self.assertEqual(self.codes(deps=deps, kind=kind, files=files), ["RN007"], (target, kind))
+            self.assertEqual(self.codes(deps=deps, kind="dev-dependencies", files=files), [], target)
+        inherited = {"Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n[workspace.dependencies]\n'
+                                   'h = { path = "vendor/h" }\n', "vendor/h/Cargo.toml": package}
+        self.assertEqual(self.codes(deps="h.workspace = true", files=inherited), ["RN007"])
+        sibling = {"crates/y/Cargo.toml": '[package]\nname = "y"\n', "crates/y/src/lib.rs": CLEAN}
+        self.assertEqual(self.codes(deps='y = { path = "../y" }', files=sibling), [])
+
     def test_cannot_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = subprocess.run([sys.executable, str(HERE / "rng_lint.py"), "--root", tmp],
