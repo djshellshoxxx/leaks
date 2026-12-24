@@ -12,4 +12,7 @@ pub use candor_authz::pdp::{
     Action, AuthzContext, Decision, DenyCode, MAX_WRAP_RECIPIENTS, Obligation, Principal,
     ResourceRef, Role, WrapCandidate, WrapError, authorize, validate_key_wraps,
 };
-pub use service::{AuditCommit, AuditCommitFailed, CaseError, CaseService, ImportOutcome};
+pub use service::{
+    AuditCommit, AuditCommitFailed, CaseError, CaseService, CoiLookup, CoiUnavailable,
+    ImportOutcome,
+};
