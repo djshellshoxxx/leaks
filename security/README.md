@@ -46,7 +46,8 @@ check that judges it.
 
 Limits of the text checks: an `allow` on a single function or statement passes
 and is left to review; macro expansion, `include!` and `#[path]` are not
-followed.
+followed, and a crate whose production code uses either gets no exemption for
+`#[cfg(test)] mod name;` files.
 
 ## Changing things
 

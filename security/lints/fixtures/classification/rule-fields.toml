@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Rules with a missing or bad field, or a catch-all or malformed path.
+expect = ["CL002"]
+messages = ["reason: None", "reason: 'bad-tier/'", "reason: 'no-reason/'",
+    "malformed path: './dot/'", "malformed path: '/abs/'", "malformed path: 'star/*'",
+    "malformed path: 'crates/'"]
+extends = "good.toml"
+
+[files]
+"security/classification.toml" = '''
+[[rule]]
+tier = "T1"
+reason = "x"
+[[rule]]
+path = "bad-tier/"
+tier = "T9"
+reason = "x"
+[[rule]]
+path = "no-reason/"
+tier = "T1"
+[[rule]]
+path = "./dot/"
+tier = "T1"
+reason = "x"
+[[rule]]
+path = "/abs/"
+tier = "T1"
+reason = "x"
+[[rule]]
+path = "star/*"
+tier = "T1"
+reason = "x"
+[[rule]]
+path = "crates/"
+tier = "T0"
+reason = "x"
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-app/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "clippy.toml"
+tier = "T1"
+reason = "fixture"
+'''

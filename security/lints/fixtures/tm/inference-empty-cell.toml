@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An inferential-analysis cell is left empty.
+expect = ["TM005"]
+messages = ['5a needs rows with every cell filled']
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| count | yes: at day grain | no | no | no | AT-040 |
+'''
+new = '''
+| count | yes: at day grain | no | no | no |  |
+'''

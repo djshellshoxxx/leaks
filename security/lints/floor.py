@@ -66,6 +66,19 @@ DENY_SET: tuple[str, ...] = tuple(
     )
 ) + ("unsafe_code", "warnings")
 
+# Old clippy names that rustc still honours for a lint of the deny set.
+RENAMED_LINTS: dict[str, str] = {
+    f"clippy::{old}": f"clippy::{new}"
+    for old, new in (
+        ("option_unwrap_used", "unwrap_used"),
+        ("result_unwrap_used", "unwrap_used"),
+        ("option_expect_used", "expect_used"),
+        ("result_expect_used", "expect_used"),
+        ("disallowed_method", "disallowed_methods"),
+        ("disallowed_type", "disallowed_types"),
+    )
+}
+
 # The only places that may allow a clippy.toml ban (same set as the existing
 # tools/lint and lint-safefs.sh reviews cover).
 BAN_ALLOW_SITES: dict[str, tuple[str, ...]] = {

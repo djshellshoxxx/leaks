@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Text-level reading of Rust source: comments, literals, attributes and test code.
 
-Not a Rust parser. It does not expand macros or `include!`, and ignores
-`#[path]`; code it cannot place in a test is treated as production code.
+Not a Rust parser. It does not expand macros or follow `include!` or `#[path]`;
+code it cannot place in a test is treated as production code.
 """
 
 from __future__ import annotations
@@ -22,8 +22,19 @@ RUST_TOKEN_RE = re.compile(
 )
 ATTR_RE = re.compile(r"#\s*(?P<inner>!?)\s*\[")
 # Attribute text with all whitespace removed. `any(test, ...)` is not test-only.
-TEST_ATTR_RE = re.compile(r"^#!?\[(cfg\((test|all\(test\b.*\))\)|test|tokio::test(\(.*\))?)\]$")
-MOD_RE = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+TEST_ATTR_RE = re.compile(r"^#!?\[(cfg\((test|all\(test[,)].*)\)|test|tokio::test(\(.*\))?)\]$")
+MOD_RE = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*;")
+MOD_DECL_RE = re.compile(r"\bmod\s+(?:r#)?(\w+)\s*;")
+# What a test attribute may stand on to make a test region. A field, variant,
+# match arm or statement does not end where `_item_end` looks, so gets none.
+ITEM_RE = re.compile(
+    r"""\s*(?:pub(?:\s*\([^)]*\))?\s+)?
+    (?:(?:const|async|unsafe|default|auto|extern(?:\s*"")?)\s+)*
+    (?:(?:mod|fn|impl|trait|struct|enum|use|const|static|type|extern)\b|union\s+\w|macro_rules\s*!)""",
+    re.X,
+)
+# Pulls a file in under a name this reader cannot resolve.
+REDIRECT_RE = re.compile(r"\binclude\s*!|#!?\s*\[\s*(?:cfg_attr\b[^\]]*)?\bpath\s*=")
 
 
 def strip_rust(source: str) -> str:
@@ -112,25 +123,55 @@ def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
             group.append(attrs[i][3])
             end = attrs[i][1]
         i += 1
-        if not any(TEST_ATTR_RE.match(t) for t in group):
+        if not any(TEST_ATTR_RE.match(t) for t in group) or not ITEM_RE.match(code, end):
             continue
         item = _item_end(code, end)
         regions.append((start, item))
-        if m := MOD_RE.match(code[end:item].strip()):
-            modules.append(m.group(1))
+        # Only a top-level declaration without `path` names a file we can find.
+        nested = code.count("{", 0, start) != code.count("}", 0, start)
+        if not nested and not any("path=" in t for t in group):
+            if m := MOD_RE.match(code[end:item].strip()):
+                modules.append(m.group(1))
     return regions, modules
 
 
+def _module_target(base: str, name: str) -> tuple[str, str]:
+    return f"{base}/{name}.rs", f"{base}/{name}/"
+
+
 def test_only_files(sources: dict[str, str]) -> set[str]:
-    """Files reached only through a `#[cfg(test)] mod name;` declaration."""
-    prefixes: list[tuple[str, str]] = []
-    for path, code in sources.items():
-        regions, modules = test_regions(code)
+    """Files reached only through a `#[cfg(test)] mod name;` declaration.
+
+    A file that production code also declares is not test-only, and nothing
+    declared that way is while production code uses `#[path]` or `include!`."""
+    whole: set[tuple[str, str]] = set()
+    declared: set[tuple[str, str]] = set()
+    scanned = {path: test_regions(code) for path, code in sources.items()}
+    for path, (regions, modules) in scanned.items():
         base = posixpath.dirname(path)
         if posixpath.basename(path) not in ("lib.rs", "main.rs", "mod.rs"):
             base = path.removesuffix(".rs")
-        if (0, len(code)) in regions:
-            prefixes.append((path, path.removesuffix(".rs") + "/"))
-        for name in modules:
-            prefixes.append((f"{base}/{name}.rs", f"{base}/{name}/"))
-    return {p for p in sources for exact, tree in prefixes if p == exact or p.startswith(tree)}
+        if (0, len(sources[path])) in regions:
+            whole.add((path, path.removesuffix(".rs") + "/"))
+        declared.update(_module_target(base, name) for name in modules)
+    while True:
+        prefixes = whole | declared
+        tests = {p for p in sources for exact, tree in prefixes if p == exact or p.startswith(tree)}
+        shipped: set[tuple[str, str]] = set()
+        for path, code in sources.items():
+            if path in tests:
+                continue
+            regions = scanned[path][0]
+            live = list(code)
+            for a, b in regions:
+                live[a:b] = " " * (b - a)
+            live_code = "".join(live)
+            if REDIRECT_RE.search(live_code):
+                shipped |= declared
+            # A crate root may sit anywhere, so try both places a child can be.
+            for name in MOD_DECL_RE.findall(live_code):
+                for base in (posixpath.dirname(path), path.removesuffix(".rs")):
+                    shipped.add(_module_target(base, name))
+        if not declared & shipped:
+            return tests
+        declared -= shipped

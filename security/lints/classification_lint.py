@@ -48,6 +48,7 @@ from floor import (  # noqa: E402
     CLIPPY_FLOOR,
     DENY_SET,
     OPTIONAL_RULES,
+    RENAMED_LINTS,
     WORKSPACE_FLOOR,
     min_tier,
 )
@@ -129,7 +130,9 @@ def allowed_in_table(lints: dict) -> list[str]:
         if not isinstance(table, dict):
             continue
         for lint, spec in table.items():
-            full = lint if tool == "rust" else f"{tool}::{lint}"
+            # rustc reads "-" as "_" in a lint name given on the command line.
+            full = lint.replace("-", "_") if tool == "rust" else f"{tool}::{lint.replace('-', '_')}"
+            full = RENAMED_LINTS.get(full, full)
             if level_of(spec) == "allow" and full in DENY_SET:
                 hits.append(full)
     return hits
@@ -168,12 +171,15 @@ def cargo_config_ok(config: dict) -> bool:
         if not isinstance(table, dict) or not set(table) <= {"rustflags", "rustdocflags"}:
             return False
         for flags in table.values():
-            words = flags.split() if isinstance(flags, str) else flags
+            words = [w for w in flags.split(" ") if w] if isinstance(flags, str) else flags
             if not isinstance(words, list):
                 return False
             value_next = False
             for word in words:
-                if not isinstance(word, str):
+                # rustc expands "@file" wherever it stands, also as a flag value.
+                # Whitespace and control characters split differently between
+                # Cargo, build scripts (CARGO_ENCODED_RUSTFLAGS) and this check.
+                if not isinstance(word, str) or word.startswith("@") or not word.isprintable() or " " in word:
                     return False
                 if value_next:
                     value_next = False
@@ -183,6 +189,8 @@ def cargo_config_ok(config: dict) -> bool:
                     value_next = True
                 elif not word.startswith(REMAP_FLAG + "="):
                     return False
+            if value_next:  # would swallow whatever Cargo passes next
+                return False
     return True
 
 
@@ -234,10 +242,12 @@ def check_allows(crate: str, sources: dict[str, str], allow_listed: bool, findin
                 continue
             if re.match(r"#!?\[cfg_attr\((test|all\(test,[^()]*\)),", attr):
                 continue
+            attr = re.sub(r"\br#", "", attr)  # `r#name` means `name`
             if not re.search(r"\b(allow|expect)\(", attr):
                 continue
+            named = {RENAMED_LINTS.get(n, n) for n in re.findall(r"[\w:]+", attr)}
             for lint in DENY_SET:
-                if re.search(rf"(?<![\w:]){re.escape(lint)}(?![\w:])", attr):
+                if lint in named:
                     if not allow_allowed(path, lint, allow_listed):
                         line = code.count("\n", 0, start) + 1
                         findings.append(("LW004", f"{crate}: {path}:{line} allows {lint}"))
@@ -268,7 +278,11 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
         allow[name] = entry
 
     for name in files:
-        if name == ROOT_CARGO_CONFIG:
+        # A link (or submodule) lets Cargo read a file this check never saw.
+        linked = LOCAL_CONFIG_RE.search(name) and (root / name).is_symlink()
+        if linked or posixpath.basename(name) == ".cargo":
+            findings.append(("LW001", f"linked lint or cargo configuration: {name}"))
+        elif name == ROOT_CARGO_CONFIG:
             if not cargo_config_ok(read_toml(root / name)):
                 findings.append(("LW001", f"{name} may only carry {REMAP_FLAG} flags"))
         elif LOCAL_CONFIG_RE.search(name) and name != "clippy.toml":
@@ -420,10 +434,15 @@ def floor_clippy_toml() -> str:
 
 
 def check_fixture(root: Path, fixture: dict) -> list[tuple[str, str]]:
-    """Fixtures get a clippy.toml that meets the floor unless they ship one."""
+    """Fixtures get a clippy.toml that meets the floor unless they ship one.
+    `symlinks` maps a link path to its target."""
     config = root / "clippy.toml"
     if not fixture.get("no_clippy") and not config.exists():
         config.write_text(floor_clippy_toml(), encoding="utf-8")
+    for name, target in fixture.get("symlinks", {}).items():
+        link = root / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
     return check(root)
 
 

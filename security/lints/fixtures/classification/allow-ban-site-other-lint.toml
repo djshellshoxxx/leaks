@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A reviewed ban site may allow only the bans listed for it.
+expect = ["LW004"]
+messages = ['allows clippy::disallowed_types']
+extends = "good.toml"
+
+[files]
+"crates/candor-safe-read/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+'''
+"crates/candor-safe-read/src/lib.rs" = '''
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+'''
+"security/classification.toml" = '''
+[[rule]]
+path = "crates/candor-safe-read/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-app/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "clippy.toml"
+tier = "T1"
+reason = "fixture"
+'''
+"security/rule-of-2.toml" = '''
+[[component]]
+id = "C-1"
+crates = ["candor-core", "candor-app", "candor-memlock", "candor-safe-read"]
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "x"
+'''

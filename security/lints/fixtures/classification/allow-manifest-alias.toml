@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Dashed and renamed lint names in a manifest lint table.
+expect = ["LW004"]
+messages = ['Cargo.toml allows clippy::string_slice', 'Cargo.toml allows clippy::disallowed_methods']
+extends = "good.toml"
+
+[files]
+"crates/candor-memlock/Cargo.toml" = '''
+[package]
+name = "candor-memlock"
+[lints.rust]
+unsafe_code = "deny"
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+string-slice = "allow"
+disallowed_method = "allow"
+'''

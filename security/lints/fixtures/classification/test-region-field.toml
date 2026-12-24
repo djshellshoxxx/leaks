@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# cfg(test) on a struct field does not cover the next item.
+expect = ["LW004"]
+messages = ['lib.rs:6 allows clippy::unwrap_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+pub struct S {
+    #[cfg(test)]
+    seen: u8,
+}
+
+#[allow(clippy::unwrap_used)]
+impl S {}
+'''
