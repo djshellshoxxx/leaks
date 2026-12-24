@@ -38,13 +38,21 @@ Of the 2,434 requirements the parser finds, most are named nowhere in `crates/`.
 
 ## How many IDs each crate names
 
-| Crate | In source or migrations | In tests | In both | Only in crate notes |
+What the columns cover, per crate directory:
+
+- **In source:** `src/`, `migrations/`, and the files compiled into the crate from `templates/`, `locales/` and `static/`. For `candor-source-ui` several IDs appear only in templates.
+- **In tests or fuzz targets:** `tests/` and `fuzz/`. Unit tests written inside `src/` count as source.
+- **Only in crate notes:** the crate's `README.md` and `SPEC-NOTES.md`, for IDs found in neither of the above.
+
+Example programs and build manifests aren't scanned.
+
+| Crate | In source | In tests or fuzz targets | In both | Only in crate notes |
 |---|---|---|---|---|
 | candor-auth | 0 | 0 | 0 | 0 |
 | candor-authz | 2 | 2 | 1 | 0 |
 | candor-case | 0 | 0 | 0 | 0 |
 | candor-case-db | 5 | 2 | 1 | 0 |
-| candor-core | 27 | 4 | 3 | 0 |
+| candor-core | 27 | 5 | 3 | 0 |
 | candor-ekv | 0 | 0 | 0 | 0 |
 | candor-intake-store | 19 | 18 | 14 | 1 |
 | candor-intake-web | 8 | 2 | 2 | 0 |
@@ -54,9 +62,9 @@ Of the 2,434 requirements the parser finds, most are named nowhere in `crates/`.
 | candor-relay | 0 | 0 | 0 | 0 |
 | candor-retention | 0 | 0 | 0 | 0 |
 | candor-safe-read | 1 | 0 | 0 | 0 |
-| candor-safefs | 6 | 6 | 5 | 2 |
-| candor-sealer | 8 | 12 | 5 | 6 |
-| candor-source-ui | 20 | 56 | 13 | 1 |
+| candor-safefs | 6 | 7 | 6 | 2 |
+| candor-sealer | 8 | 13 | 5 | 5 |
+| candor-source-ui | 39 | 56 | 21 | 1 |
 | candor-worker | 3 | 0 | 0 | 0 |
 
 Crates with no IDs at all (auth, case, ekv, memlock, notify, relay, retention) still have tests. You just can't get from a requirement to them by searching for its number. Adding IDs to those tests is the cheapest way to make this page better.
@@ -73,8 +81,8 @@ No requirement ID from `specs/` appears in this crate's source, tests or notes. 
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | BE-018; IMP-RM3-007 |
-| tests | AUTH-017; BE-018 |
+| source | BE-018; IMP-RM3-007 |
+| tests or fuzz targets | AUTH-017; BE-018 |
 | crate notes only | none |
 
 ### candor-case
@@ -85,16 +93,16 @@ No requirement ID from `specs/` appears in this crate's source, tests or notes. 
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | BE-020, 050; DB-002; IMP-RM3-001, 019 |
-| tests | IMP-RM3-019; LOG-001 |
+| source | BE-020, 050; DB-002; IMP-RM3-001, 019 |
+| tests or fuzz targets | IMP-RM3-019; LOG-001 |
 | crate notes only | none |
 
 ### candor-core
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | CRYPTO-001, 003, 006, 007, 008, 009, 010, 011, 012, 013, 014, 016, 018, 033, 034, 036, 038, 043, 047, 050, 053, 054, 056, 057, 058, 060; INFRA-013 |
-| tests | CRYPTO-007, 012, 054, 072 |
+| source | CRYPTO-001, 003, 006, 007, 008, 009, 010, 011, 012, 013, 014, 016, 018, 033, 034, 036, 038, 043, 047, 050, 053, 054, 056, 057, 058, 060; INFRA-013 |
+| tests or fuzz targets | CRYPTO-007, 012, 039, 054, 072 |
 | crate notes only | none |
 
 ### candor-ekv
@@ -105,24 +113,24 @@ No requirement ID from `specs/` appears in this crate's source, tests or notes. 
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | API-037, 040, 047, 054, 057; BE-010, 014, 031, 050, 060, 063, 064, 074, 078; DB-002, 007, 008, 033; KEY-077 |
-| tests | API-037, 040, 047, 054; BE-014, 031, 050, 056, 060, 062, 063, 071, 074; DB-002, 007, 008; KEY-077; LOG-001 |
+| source | API-037, 040, 047, 054, 057; BE-010, 014, 031, 050, 060, 063, 064, 074, 078; DB-002, 007, 008, 033; KEY-077 |
+| tests or fuzz targets | API-037, 040, 047, 054; BE-014, 031, 050, 056, 060, 062, 063, 071, 074; DB-002, 007, 008; KEY-077; LOG-001 |
 | crate notes only | DB-013 |
 
 ### candor-intake-web
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | BE-074; NET-001, 002, 012, 013, 029, 042; SUI-056 |
-| tests | NET-001, 012 |
+| source | BE-074; NET-001, 002, 012, 013, 029, 042; SUI-056 |
+| tests or fuzz targets | NET-001, 012 |
 | crate notes only | none |
 
 ### candor-log
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | AUD-001, 002, 003, 004, 005, 010, 011, 012, 015; LOG-001, 002, 004, 011, 012, 013, 014, 018, 020, 021, 022, 025; META-035; TEL-010, 011, 016 |
-| tests | AUD-001, 002, 004, 005, 010, 012; LOG-001, 002, 004, 011, 012, 013, 014, 020, 021, 022, 025; TEL-010, 011, 018 |
+| source | AUD-001, 002, 003, 004, 005, 010, 011, 012, 015; LOG-001, 002, 004, 011, 012, 013, 014, 018, 020, 021, 022, 025; META-035; TEL-010, 011, 016 |
+| tests or fuzz targets | AUD-001, 002, 004, 005, 010, 012; LOG-001, 002, 004, 011, 012, 013, 014, 020, 021, 022, 025; TEL-010, 011, 018 |
 | crate notes only | AUD-008, 013; GOV-013; LOG-024 |
 
 ### candor-memlock
@@ -145,40 +153,40 @@ No requirement ID from `specs/` appears in this crate's source, tests or notes. 
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | LOG-001 |
-| tests | none |
+| source | LOG-001 |
+| tests or fuzz targets | none |
 | crate notes only | none |
 
 ### candor-safefs
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | BE-009; DB-028; EVID-008; FILE-005, 019, 020 |
-| tests | BE-009; DB-028; FILE-005, 019, 020; SDL-030 |
+| source | BE-009; DB-028; EVID-008; FILE-005, 019, 020 |
+| tests or fuzz targets | BE-009; DB-028; EVID-008; FILE-005, 019, 020; SDL-030 |
 | crate notes only | BE-008; FILE-018 |
 
 ### candor-sealer
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | API-055; BE-003, 006, 031, 032, 051, 078; CRYPTO-034 |
-| tests | API-036, 039, 055; BE-003, 005, 006, 051, 055, 056, 060, 075, 078 |
-| crate notes only | API-050, 056; BE-047, 052, 072; CRYPTO-043 |
+| source | API-055; BE-003, 006, 031, 032, 051, 078; CRYPTO-034 |
+| tests or fuzz targets | API-036, 039, 055; BE-003, 005, 006, 051, 055, 056, 060, 075, 078; CRYPTO-043 |
+| crate notes only | API-050, 056; BE-047, 052, 072 |
 
 ### candor-source-ui
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | ANON-010; API-009; I18N-005; IR-033; SUI-003, 005, 014, 016, 018, 020, 023, 036, 041, 051, 055, 056, 080, 084; TIP-001, 009 |
-| tests | A11Y-004, 009, 018; API-009; I18N-001, 004, 005, 010; SOPS-022; SUI-001, 002, 003, 005, 006, 015, 016, 018, 021, 022, 023, 025, 029, 030, 036, 037, 039, 041, 042, 043, 050, 051, 052, 054, 055, 061, 063, 064, 065, 066, 069, 075, 077, 078, 079, 080; TIP-001, 002, 003, 004, 005, 006, 007, 008, 010, 011, 013 |
+| source | A11Y-018; ANON-010; API-009; I18N-005; IR-033; SOPS-022; SUI-003, 005, 014, 016, 017, 018, 020, 023, 025, 029, 030, 031, 033, 034, 035, 036, 038, 041, 051, 053, 055, 056, 057, 066, 067, 074, 080, 081, 084; TIP-001, 002, 006, 009 |
+| tests or fuzz targets | A11Y-004, 009, 018; API-009; I18N-001, 004, 005, 010; SOPS-022; SUI-001, 002, 003, 005, 006, 015, 016, 018, 021, 022, 023, 025, 029, 030, 036, 037, 039, 041, 042, 043, 050, 051, 052, 054, 055, 061, 063, 064, 065, 066, 069, 075, 077, 078, 079, 080; TIP-001, 002, 003, 004, 005, 006, 007, 008, 010, 011, 013 |
 | crate notes only | ANON-022 |
 
 ### candor-worker
 
 | Where the ID is named | IDs |
 |---|---|
-| source or migrations | BE-022; RET-007, 009 |
-| tests | none |
+| source | BE-022; RET-007, 009 |
+| tests or fuzz targets | none |
 | crate notes only | none |
 
 ## Redoing this by hand
@@ -188,7 +196,7 @@ Nothing in the repository checks this page for drift. To see the raw mentions fo
 *Command: list requirement-like IDs named in one crate*
 
 ```bash
-git grep -ohE '\b[A-Z][A-Z0-9]{1,6}(-[A-Z][A-Z0-9]{1,5})?-[0-9]{3}[a-z]?\b' a320644 -- crates/candor-log/src crates/candor-log/tests | sort -u
+git grep -ohE '\b[A-Z][A-Z0-9]{1,6}(-[A-Z][A-Z0-9]{1,5})?-[0-9]{3}[a-z]?\b' a320644 -- crates/candor-log ':!*.md' | sort -u
 ```
 
 The raw output also holds things that aren't requirements (test IDs such as `ST-030`, threat IDs, audit finding IDs). The tables above keep only IDs that `tools/traceability.py` parses as requirements.

@@ -5,7 +5,7 @@ Source commit: `a320644`.
 
 One section per crate. "Public interface" lists the main entry points, not every item. For the full list run `cargo doc -p <crate> --no-deps`. Most crates also carry a `README.md` and a `SPEC-NOTES.md` with design decisions.
 
-About the "review record" lines: they quote `process/STATUS.md`. All of those reviews were done by AI agents inside the project. They aren't independent audits, a PASS only means no open Critical, High or Medium finding in that scope at that commit, and later changes aren't covered. This checkout is a shallow clone, so for several older commits there was no way to check whether the crate moved since.
+About the "review record" lines: they quote `process/STATUS.md`. All of those reviews were done by AI agents inside the project. They aren't independent audits, a PASS only means no open Critical, High or Medium finding in that scope at that commit, and later changes aren't covered. Before you rely on a record, check whether the crate has moved since with `git log --oneline <commit>..HEAD -- crates/<crate>`.
 
 Contents:
 
@@ -16,12 +16,36 @@ Contents:
 
 ## candor-core
 
-- **Purpose:** the shared crypto library (C-11). The project rule is that all crypto goes through it.
+- **Purpose:** the shared crypto library (C-11). The rule (spec 04 section 23.5, `CONTRIBUTING.md`) is that only this crate calls cryptographic primitives. The tree doesn't meet that yet, see [primitive use outside candor-core](#primitive-use-outside-candor-core).
 - **Tier / licence:** T0 / Apache-2.0 OR MIT.
 - **Public interface:** modules `suite`, `labels`, `passphrase`, `header`, `slots`, `stanza`, `stream`, `padding`, `record`, `hash`, `object`, `selftest`, `kdf`, `kem`, `sig`, `secret`, `error`, plus `fill_random` (OS CSPRNG) and `Suite`.
 - **Works:** suite `CANDOR-STD-1` (HPKE with X-Wing, STREAM, XChaCha20-Poly1305 records, Ed25519, Argon2id passphrases), sealed-object formats, start-up self-test, known-answer and property tests, 9 fuzz targets run nightly.
 - **Missing:** `CANDOR-FIPS-1` is rejected on purpose. No key-directory verifier here. No formal protocol model, so the wire format isn't frozen. Its README lists open items CORE-19, ST-027, CORE-17 and CORE-15.
 - **Review record:** PASS recorded at `0d486a9` (`process/audits/AUDIT-RM1-candor-core.md`). No outside crypto review.
+
+## Primitive use outside candor-core
+
+Spec 04 section 23.5 says only C-11 calls cryptographic primitives. These crates call them directly in non-test code at `a320644`. This comes from a text search, not from a crypto review.
+
+| Crate | Called directly | Used for |
+|---|---|---|
+| candor-log | Ed25519 signing and verification, HMAC-SHA256, SHA-256 | audit checkpoints and disposal approvals, pseudonymous references, hash chain |
+| candor-intake-web | HKDF-SHA256, HMAC-SHA256, SHA-256 | session key derivation, tokens, rate-limit keys |
+| candor-sealer | HKDF-SHA256, ML-DSA-65 verification, SHA-256 | chaff content keys, key-directory snapshot signatures, hand-over digests (its Ed25519 checks do go through `candor-core`) |
+| candor-source-ui | HMAC-SHA256, SHA-256 | page-piece tags, stylesheet hash for the CSP |
+| candor-intake-store | SHA-256 | schema hash, group digest, deletion-list chain, staged copy check |
+| candor-safefs | keyed BLAKE3 | content-addressed object names |
+| candor-ekv | XChaCha20-Poly1305 | case key wrapping and sealing |
+| candor-case-db | SHA-256 | schema hash |
+| candor-safe-read | MD5 | comparing AppArmor files with the digests dpkg records |
+
+`candor-relay` depends on `ed25519-dalek` for the public key type, but verifies through `candor-core`. Several crates also call `getrandom` themselves.
+
+*Command: find the direct calls*
+
+```bash
+git grep -nE '(ed25519_dalek|ml_dsa|hkdf|hmac|sha2|blake3|chacha20poly1305|md5)::' a320644 -- 'crates/*/src/*' ':!crates/candor-core'
+```
 
 ## candor-safefs
 
@@ -56,9 +80,9 @@ The specs call this library `candor-audit`.
 
 - **Purpose:** the source web service (C-06): HTTP parsing, routes, CSRF, sessions, rate limits, upload streaming to the sealer.
 - **Tier / licence:** T1 / AGPL-3.0-or-later.
-- **Public interface:** `Web::new(WebConfig, SealerClient, store: StoreReads, DayClock)`, `serve(web, unix_listener)`, `install_panic_hook`, `hardening::harden_process`. No TCP.
+- **Public interface:** `Web::new(WebConfig, SealerClient, S, DayClock)` where `S` implements this crate's own `StoreReads` trait, `serve(web, unix_listener)`, `install_panic_hook`, `hardening::harden_process`. No TCP.
 - **Works:** the request side of the Tier W flow over Unix sockets, tested with a scripted sealer and an in-memory store. 3 fuzz targets (not in the nightly job).
-- **Missing:** no binary and no config file loader. Reply deletion and mailbox close (SW-14, SW-15) return the uniform error page even though the sealer and store now have the operations. Draft-preserving re-login, S08 invisible-character cleanup and the rotation offer aren't done (`SPEC-NOTES.md`, "Open items").
+- **Missing:** no connection to the intake store over `istore.sock`. This crate's `StoreReads` is implemented only for in-process `IntakeStore` values. `IstoreClient` implements `candor_intake_store::reads::StoreReads`, a separate trait, and there's no adapter (`SPEC-NOTES.md`, O-2). Handing the web an in-process `PgIntakeStore` would compile, but it gives the web process the store's own database access and undoes the TB4 split, so don't build a daemon that way. No binary and no config file loader. Reply deletion and mailbox close (SW-14, SW-15) return the uniform error page even though the sealer and store now have the operations. Draft-preserving re-login, S08 invisible-character cleanup and the rotation offer aren't done (`SPEC-NOTES.md`, "Open items").
 - **Review record:** PASS recorded at `9ffeffd`; `src/` is unchanged since.
 
 ## candor-sealer
@@ -74,7 +98,7 @@ The specs call this library `candor-audit`.
 
 - **Purpose:** the intake store (C-08): source accounts, sealed envelopes, replies, dead drop, deletion list.
 - **Tier / licence:** T1 / AGPL-3.0-or-later.
-- **Public interface:** traits `IntakeStore` and `IntakeMaintenance`, `PgIntakeStore`, `PgIntakeMaintenance`, `MemoryStore`, `StoreReads`, `DeadDropConfig`, `StagedReceiver`, deletion-list types. Feature `client` adds `IstoreClient`, feature `server` adds `IstoreServer`. Migration `migrations/0001_intake_schema.sql`.
+- **Public interface:** traits `IntakeStore` and `IntakeMaintenance`, `PgIntakeStore`, `PgIntakeMaintenance`, `MemoryStore`, `reads::StoreReads`, `DeadDropConfig`, `StagedReceiver`, deletion-list types. Feature `client` adds `IstoreClient` (which implements `reads::StoreReads`; the web crate doesn't use that trait yet), feature `server` adds `IstoreServer`. Both features are on by default. Migration `migrations/0001_intake_schema.sql`.
 - **Works:** PostgreSQL 16 and in-memory back ends, row-level security, schema drift refusal, uniform challenge, fetch-all dead drop, logical export and restore, the Unix-socket IPC, a live PostgreSQL test suite. 1 fuzz target (`fuzz_istore_frame`, not in the nightly job).
 - **Missing:** no daemon or maintenance binary. No relay export endpoint on port 7443 (the server reserves a `relay` peer role). No schema upgrade path: any schema change today means a fresh cluster, and the first tagged release freezes the schema.
 - **Review record:** store PASS recorded at `e9e6a1a`, IPC PASS at `52eb19a`; `src/` is unchanged since the second one.
@@ -140,7 +164,7 @@ The specs call this library `candor-audit`.
 - **Public interface:** `ErasureVault` (`new`, `create_case`, `seal`, `unseal`, `approve_destroy`, `mark_missing_for_restore`, `rekey_missing`), `KeyHandle`, `ApproverId`, `WrapContext`, `VaultError`.
 - **Works:** in-memory outer wrapping and two-approval destroy.
 - **Missing:** no persistence, socket service, TPM seal or erasure log. Approvals aren't authenticated: one caller can pass two different `ApproverId` values and destroy a key (SEC-004).
-- **Watch out:** it calls the `chacha20poly1305` crate directly instead of going through `candor-core`, which the project's "crypto only through candor-core" rule doesn't allow.
+- **Watch out:** it calls the `chacha20poly1305` crate directly and doesn't depend on `candor-core` at all. It's one of several crates that [call primitives directly](#primitive-use-outside-candor-core).
 - **Review record:** none.
 
 ## candor-relay

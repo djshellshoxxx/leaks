@@ -114,9 +114,9 @@ graph LR
   web --> istore
   web --> core
   web --> log
-  sealer --> core
-  sealer --> safefs
-  sealer --> log
+  sealer -.->|server feature| core
+  sealer -.->|server feature| safefs
+  sealer -.->|server feature| log
   sealer -.->|server feature| istore
   istore --> core
   istore --> safefs
@@ -128,6 +128,7 @@ graph LR
 
 Things the graph shows that are easy to miss:
 
+- The arrow from `candor-intake-web` to `candor-intake-store` is a Cargo dependency. It doesn't mean the two can talk over `istore.sock` yet, see [crates.md](crates.md#candor-intake-web).
 - `candor-case-db`, `candor-ekv`, `candor-notify`, `candor-worker` and `candor-retention` have no internal dependencies and no dependants. Nothing calls them.
 - `candor-case` doesn't use `candor-case-db`. It keeps cases in a `Vec` and carries its own small `migrations/0001_core.sql`, which conflicts with the real case schema (gap map RM-3/R12).
 - `candor-memlock` isn't used by any crate yet, because the daemons that would use it don't exist.

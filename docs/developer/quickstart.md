@@ -144,7 +144,7 @@ deploy/tools/build-safe-read.sh &&
 deploy/tools/config-check.sh --dir deploy/intake --profile ce-single
 ```
 
-**On the machine used here this failed** with exit 30 before running any check. The build worked, but the reader's SHA-256 (`88975b6f…`) didn't match the one pinned in `config-check.manifest` (`58b2bb3a…`). Building commit `52eb19a`, the last one to change the pin, gave the same `88975b6f…`, so it looks like a difference between build environments and not a source change. The cause wasn't investigated.
+**On the machine used here this failed** with exit 30 before running any check. The build worked, but the reader's SHA-256 (`88975b6f…`) didn't match the one pinned in `config-check.manifest` (`58b2bb3a…`). The cause is unknown and wasn't investigated, so don't assume it's harmless, and don't change the pin just to get past it. For comparison, `deploy/SPEC-NOTES.md` (DEP-38) records builds that did reproduce `58b2bb3a…`.
 
 `deploy/tests/validate.sh` is the full deploy test. It wants root, `shellcheck`, `tor`, `nft`, `apparmor_parser`, PostgreSQL 16 and the service users. It wasn't run here.
 

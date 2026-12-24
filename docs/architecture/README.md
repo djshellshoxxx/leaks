@@ -16,7 +16,7 @@ For building and testing, see [../developer/](../developer/README.md).
 ## The short version
 
 - The workspace has 18 crates. Exactly one of them ships a binary: `candor-safe-read`, a small file reader used by the deploy checks.
-- There is no web server, sealer, intake store, relay or case service you can start. The intake side exists as libraries with real Unix-socket servers inside them, but nobody has written the `main` functions.
+- There is no web server, sealer, intake store, relay or case service you can start. The intake side exists as libraries with real Unix-socket servers inside them, but nobody has written the `main` functions. The source web also can't use the intake store's socket client yet.
 - Most of the core zone (RM-3 and later: case service, relay, key vault, notifications, jobs, retention) is libraries or in-memory prototypes that aren't connected to each other.
 - There is no Candor Desk, evidence viewer, admin tool, backup agent, installer or update client.
 - Audits recorded in `process/audits/` are AI-assisted internal reviews. They are not independent audits, and each one only covers the commit it names.

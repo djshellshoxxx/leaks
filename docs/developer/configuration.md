@@ -18,7 +18,9 @@ The thing to know first: **there is no configuration file format.** The services
 | `CANDOR_SEALER_UPLOAD_SLOTS` | 1 to 65536 | no (default 512) | 512 |
 | `CANDOR_SEALER_MAX_SESSIONS` | 1 to 65536 | yes in production | 512 |
 
-`deploy/tools/config-check.sh` is stricter than the code: slots 16 to 4096, sessions 16 to 65536, slots at least sessions, budget at most `MemoryMax` minus 1024 MiB, staging tmpfs at least as large as the budget, and per-session upload at most half the budget.
+`Sealer::new` also refuses to start when the combination is wrong: fewer upload slots than sessions (ADR-056), or a guaranteed slice (budget × `guaranteed_permille` / 1000, divided by `upload_slots`) below 1 MiB.
+
+`deploy/tools/config-check.sh` checks those two as well, and is stricter than the code on the rest: slots 16 to 4096, sessions 16 to 65536, budget at most `MemoryMax` minus 1024 MiB, staging tmpfs at least as large as the budget, and per-session upload at most half the budget.
 
 ### Test-only
 
@@ -26,7 +28,7 @@ The thing to know first: **there is no configuration file format.** The services
 |---|---|
 | `CANDOR_TEST_PG` | PostgreSQL socket directory. When unset, the live database tests return early and still report `ok`. |
 | `CANDOR_TEST_PG_PORT` | port of the test cluster |
-| `CANDOR_TEST_PG_SUPERUSER` | superuser name for the case-db suite |
+| `CANDOR_TEST_PG_SUPERUSER` | superuser name for both live suites (default `pgtest` for intake store, `pgcase` for case-db); both `pg-test.sh` scripts export it |
 | `CANDOR_TEST_PG_LOG` | server log path, used to assert that no error line was written |
 | `CANDOR_TEST_PG_PROFILE` | `intake` or `stock` cluster settings for the intake-store script |
 | `CANDOR_SKIP_CT_TIMING=1` | skips the constant-time timing test |
@@ -99,7 +101,14 @@ These are compile-time constants in `crates/candor-intake-web/src/limits.rs` and
 
 ## Audit log
 
-`CheckpointPolicy::DEFAULT` checkpoints exact-time streams every 5 minutes and import slots at 00:00, 06:00, 12:00 and 18:00 UTC. The interval must be between 1 s and 5 min, a whole number of seconds that divides an hour.
+Checkpoint timing under `CheckpointPolicy::DEFAULT` depends on the host role:
+
+| Streams | Intake host | Other hosts |
+|---|---|---|
+| exact-time (such as `Sec`, `Sys`) | hourly | every 5 minutes |
+| import slots | 00:00, 06:00, 12:00, 18:00 UTC | the same |
+
+Intake is hourly because its timestamps are truncated to the hour (LOG-004), and the configured interval has no effect there. Elsewhere the interval must be between 1 s and 5 min, a whole number of seconds that divides an hour.
 
 ## Intake host files (`deploy/intake/`)
 
