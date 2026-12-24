@@ -75,6 +75,67 @@ class Mapping(unittest.TestCase):
                 self.assertEqual(quietly(regression_map.main, ["--root", str(root)])[0], 2)
 
 
+class NotEvidence(unittest.TestCase):
+    def mapping(self, extra, ident="02"):
+        return states({**FILES, **extra})[ident]["mapping"]
+
+    def test_text_that_denies_coverage(self):
+        for rel, text in (
+                ("crates/x/tests/b.rs", "// AUD-RM9-ZZZ-02 is not tested yet (TODO)\n"),
+                ("crates/x/tests/b.rs", "// ZZZ-02: no test covers this yet\n"),
+                ("scripts/s.sh", "# TODO: AUD-RM9-ZZZ-02 has no check yet\n")):
+            with tree({**FILES, rel: text}) as root:
+                r = regression_map.report(root)
+                self.assertEqual(r["findings"][1]["mapping"], "none", text)
+                self.assertEqual(r["not_counted"][0]["file"], rel)
+
+    def test_behaviour_that_sounds_like_a_denial_still_counts(self):
+        text = "// AUD-RM9-ZZZ-02: while restore-pending, the entry is skipped and not written\n"
+        self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
+
+    def test_commented_out_ignored_and_skipped_tests(self):
+        for rel, text in (
+                ("crates/x/tests/b.rs", "/* #[test] fn zzz02_commented_out() {} */\n"),
+                ("crates/x/tests/b.rs", "// #[test]\n// fn zzz02_commented_out() {}\n"),
+                ("crates/x/tests/b.rs", "/* fn zzz02_commented_out() {} */\n"),
+                ("crates/x/tests/b.rs", "#[test]\n#[ignore]\nfn zzz02_ignored() {}\n"),
+                ("crates/x/tests/b.rs", "/// AUD-RM9-ZZZ-02\n#[ignore = \"later\"]\n#[tokio::test]\n"
+                                        "async fn a() { /* ZZZ-02 */ }\n"),
+                ("scripts/tests/t.py", "# def test_zzz02_commented_out():\n"),
+                ("scripts/tests/t.py", "@unittest.skip('later')\ndef test_zzz02_skipped():\n    pass\n")):
+            self.assertEqual(self.mapping({rel: text}), "none", text)
+
+    def test_the_test_after_an_ignored_one_counts(self):
+        text = ("#[test]\n#[ignore]\nfn a() {}\n#[test]\nfn zzz02_live() {}\n")
+        self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
+
+    def test_audit_text_that_denies_a_test_cites_nothing(self):
+        row = "| ZZZ-02 | Medium | **Fixed** | |\n"
+        for note in ("Regression test: none; test `refused_write_is_dropped` does not cover this",
+                     "Fixed. No test for it; `refused_write_is_dropped` is not tested here"):
+            report = fixture("AUDIT-SEED.md").replace(
+                "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n", row.replace("| |", f"| {note} |"))
+            f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]
+            self.assertEqual((f["mapping"], f["tests_cited"]), ("none", {}), note)
+
+
+class NothingVanishes(unittest.TestCase):
+    def check(self, name, text, expected):
+        files = {**FILES, f"process/audits/{name}": text}
+        with tree(files) as root:
+            code, out = quietly(regression_map.main, ["--root", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn(expected, out)
+
+    def test_row_for_an_undefined_id_without_a_status_column(self):
+        self.check("AUDIT-T.md", "| ID | Title | Sev |\n|---|---|---|\n| ABC-02 | x | High |\n",
+                   "UNDEFINED ID ABC-02 in process/audits/AUDIT-T.md")
+
+    def test_report_in_an_unknown_format(self):
+        self.check("AUDIT-NEW.md", "## Finding ABC-1: bad (High)\n",
+                   "NO FINDINGS PARSED process/audits/AUDIT-NEW.md")
+
+
 class Repository(unittest.TestCase):
     def test_reads_the_audit_reports(self):
         r = regression_map.report(ROOT)

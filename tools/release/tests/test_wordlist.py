@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Wordlist admission checker tests."""
+import contextlib
 import datetime
+import io
 import itertools
 import json
 import unittest
@@ -22,8 +24,8 @@ def good_words(n=2048):
 def record(text, words=12, **over):
     out = {"locale": "xx", "word_count": words, "date": "2026-05-01",
            "list_sha256": admission.hashlib.sha256(text.encode()).hexdigest(),
-           "reviewers": [{"name": "reviewer one", "native_speaker": True},
-                         {"name": "reviewer two", "native_speaker": True}],
+           "reviewers": [{"name": "reviewer one", "organisation": "org one", "native_speaker": True},
+                         {"name": "reviewer two", "organisation": "org two", "native_speaker": True}],
            "attestations": dict.fromkeys(admission.ATTESTATIONS, True)}
     out.update(over)
     return out
@@ -70,6 +72,10 @@ class Rules(unittest.TestCase):
                 ("aaa\u00e0", "only by diacritics"), ("\u05d0\u05d1\u05d2" * 6, "bytes")):
             self.assertIn(message, self.errors(word), repr(word))
 
+    def test_invisible_characters_are_rejected(self):
+        for c in ("\ufe0f", "\u115f", "\u034f", "\u17b4", "\u180b", "\U000e0100"):
+            self.assertIn("invisible character", self.errors("zorro", f"zorr{c}o"), ascii(c))
+
     def test_stroke_letters_collide(self):
         self.assertIn("diacritics", self.errors("zorro", "z\u00f8rro"))
 
@@ -111,6 +117,29 @@ class Admission(unittest.TestCase):
                 ({"attestations": {"no_homophones": True}}, "no_offensive_words")):
             self.assertIn(message, "\n".join(judge(self.text, record(self.text, **over))), str(over))
         self.assertIn("not a JSON object", "\n".join(judge(self.text, [])))
+
+    def test_reviewers_must_not_share_an_employer(self):
+        def pair(*rows):
+            return "\n".join(judge(self.text, record(self.text, reviewers=[
+                {"name": n, "organisation": o, "native_speaker": True} for n, o in rows])))
+
+        for rows in ((("J Doe", "Acme"), ("R Roe", "Acme")), (("J Doe", "Acme"), ("R Roe", " ACME\u200b ")),
+                     (("J Doe", "Acme"), ("R Roe", None)), (("J Doe", "Acme"), ("R Roe", "TODO"))):
+            self.assertIn("different 'organisation'", pair(*rows), rows)
+        for twin in ("J  Doe", "j\tdoe", "J\u200b Doe", "J\u00a0Doe"):
+            self.assertIn("has 1", pair(("J Doe", "Acme"), (twin, "Other")), ascii(twin))
+        self.assertEqual(pair(("J Doe", "Acme"), ("R Roe", "Acme"), ("P Poe", "Other")), "")
+
+    def test_mechanical_only_cannot_admit(self):
+        with tree({"l.txt": self.text, "r.json": json.dumps(record(self.text))}) as root:
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out), self.assertRaises(SystemExit) as stop:
+                admission.main([str(root / "l.txt"), "--mechanical-only", *ADMIT, str(root / "r.json")])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertNotIn("ADMITTED", out.getvalue())
+            code, text = quietly(admission.main, [str(root / "l.txt"), *ADMIT, str(root / "r.json")])
+            self.assertEqual(code, 0)
+            self.assertIn("signature and reviewer independence NOT verified", text)
 
     def test_command_line(self):
         with tree({"l.txt": self.text, "r.json": json.dumps(record(self.text)), "bad.json": "{"}) as root:

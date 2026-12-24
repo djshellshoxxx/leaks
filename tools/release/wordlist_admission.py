@@ -7,7 +7,9 @@ start with `#` are comments. The list hash is SHA-256 of the file bytes.
 
 A list is admitted only when the mechanical rules pass AND a review record matches it.
 Homophones, offensive words and vocabulary level cannot be checked by a program: the record
-is the native speakers' statement, and this tool does not verify who signed it.
+is the native speakers' statement. It names each reviewer's employer (36 §15.6: at least two
+not employed by the same organisation; a person with no employer writes their own name). This
+tool does not verify the record's signature, who wrote it, or that the employers are true.
 
 Usage: python3 tools/release/wordlist_admission.py LIST --locale LL --record REVIEW.json
        python3 tools/release/wordlist_admission.py LIST --mechanical-only
@@ -19,6 +21,7 @@ import hashlib
 import json
 import pathlib
 import sys
+import unicodedata
 
 from toolpath import CannotCheck, guarded, read
 import wordlist_rules as rules
@@ -41,6 +44,30 @@ def parse_list(text):
     return out
 
 
+def _key(value):
+    """Comparison key of a name or organisation: spacing, case and invisible characters
+    cannot make one reviewer count as two. "" for anything that is not a filled-in string."""
+    if not isinstance(value, str) or "TODO" in value.upper():
+        return ""
+    visible = (c for c in unicodedata.normalize("NFKC", value) if not rules.invisible(c))
+    return " ".join("".join(visible).casefold().split())
+
+
+def reviewer_problems(reviewers):
+    """36 §15.6, OSG-039: two native speakers who do not share an employer."""
+    pairs = {(_key(r.get("name")), _key(r.get("organisation"))) for r in reviewers
+             if isinstance(r, dict) and r.get("native_speaker") is True
+             } if isinstance(reviewers, list) else set()
+    names = {name for name, _ in pairs if name}
+    if len(names) < MIN_REVIEWERS:
+        return [f"record needs {MIN_REVIEWERS} different native-speaker reviewers, has {len(names)}"]
+    # two reviewers who differ in name and organisation exist iff both sets have two members
+    complete = [p for p in pairs if all(p)]
+    if any(len({p[i] for p in complete}) < MIN_REVIEWERS for i in (0, 1)):
+        return [f"record needs {MIN_REVIEWERS} native-speaker reviewers with different 'organisation' values"]
+    return []
+
+
 def record_problems(record, list_hash, words, locale, today):
     """Why this review record does not admit the list."""
     if not isinstance(record, dict):
@@ -57,13 +84,7 @@ def record_problems(record, list_hash, words, locale, today):
             out.append("record date is in the future")
     except (TypeError, ValueError):
         out.append("record date is not YYYY-MM-DD")
-    reviewers = record.get("reviewers")
-    native = {r["name"].strip().casefold() for r in reviewers if isinstance(r, dict)
-              and isinstance(r.get("name"), str) and r.get("native_speaker") is True
-              and r["name"].strip() and "TODO" not in r["name"].upper()
-              } if isinstance(reviewers, list) else set()
-    if len(native) < MIN_REVIEWERS:
-        out.append(f"record needs {MIN_REVIEWERS} different native-speaker reviewers, has {len(native)}")
+    out += reviewer_problems(record.get("reviewers"))
     attested = record.get("attestations")
     out += [f"record does not attest {a}" for a in ATTESTATIONS
             if not isinstance(attested, dict) or attested.get(a) is not True]
@@ -89,8 +110,9 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("list")
     ap.add_argument("--locale")
-    ap.add_argument("--record")
-    ap.add_argument("--mechanical-only", action="store_true", help="check the words only; admits nothing")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--record")
+    how.add_argument("--mechanical-only", action="store_true", help="check the words only; admits nothing")
     args = ap.parse_args(argv)
 
     def run():
@@ -107,7 +129,8 @@ def main(argv):
             print("NOT ADMITTED")
             return 1
         print("mechanical rules pass; NOT ADMITTED without a review record" if args.record is None
-              else "ADMITTED (mechanical rules pass and the review record matches)")
+              else "ADMITTED (mechanical rules pass and the review record matches; "
+                   "record signature and reviewer independence NOT verified)")
         return 0
 
     return guarded(run)

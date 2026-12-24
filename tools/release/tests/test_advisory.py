@@ -39,6 +39,19 @@ class Advisory(unittest.TestCase):
         self.assertTrue(any("A2 needs a non-empty" in e for e in lint.check_advisory(without)))
         self.assertEqual(lint.check_advisory(without.replace("AIR: A2", "AIR: A0")), [])
 
+    def test_a_notice_that_says_nothing_is_not_a_notice(self):
+        head = self.good.split("## Source-facing notice")[0] + "## Source-facing notice\n\n"
+        for body in ("none", "N/A", "Not applicable, this needs no notice to any source at all.",
+                     "See above.", "----------------------------------------"):
+            errors = lint.check_advisory(head + body + "\n")
+            self.assertTrue(any("A2 needs a non-empty" in e for e in errors), body)
+
+    def test_a_notice_may_start_with_nothing_or_none(self):
+        head = self.good.split("## Source-facing notice")[0] + "## Source-facing notice\n\n"
+        for body in ("Nothing you wrote was read, but the day you sent it may be known to staff.",
+                     "None of your files were opened; the day you sent them may be known to staff."):
+            self.assertEqual(lint.check_advisory(head + body + "\n"), [], body)
+
     def test_unterminated_comment_hides_nothing(self):
         self.assertEqual(lint.check_advisory(self.good + "<!-- TODO"), ["unterminated HTML comment"])
 

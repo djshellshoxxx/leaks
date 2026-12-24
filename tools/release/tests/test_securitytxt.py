@@ -56,6 +56,18 @@ class Templates(unittest.TestCase):
             text = (lint.TEMPLATES / name).read_text(encoding="utf-8")
             self.assertIn("TODO left", errors(text))
 
+    def test_a_filled_template_passes(self):
+        values = {"Contact": "mailto:security@example.org", "Expires": "2027-01-01T00:00:00Z"}
+        for name in lint.NAMES:
+            filled = "".join(
+                f"{field}: {values.get(field, 'https://example.org/x')}\n" if value.startswith("TODO")
+                else line + "\n"
+                for line in (lint.TEMPLATES / name).read_text(encoding="utf-8").split("\n")
+                for field, _, value in [line.partition(": ")])
+            comments_deleted = "".join(x + "\n" for x in filled.split("\n") if not x.startswith("#"))
+            for text in (filled, comments_deleted):
+                self.assertEqual(errors(text, operator="operator" in name), "", name)
+
     def test_an_address_in_a_template_is_rejected(self):
         text = (lint.TEMPLATES / lint.NAMES[0]).read_text(encoding="utf-8")
         for seeded in (text + "Contact: mailto:security@example.org\n", text + "# see https://example.org\n"):

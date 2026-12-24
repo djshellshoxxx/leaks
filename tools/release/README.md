@@ -9,9 +9,9 @@ Exit codes are the same everywhere: `0` pass, `1` violations, `2` could not chec
 
 | Tool | Requirement | What it checks |
 |---|---|---|
-| `wordlist_admission.py LIST --locale LL --record R.json` | ADR-047(6), 26 §12.7, I18N-017 | size >= 2048, words per passphrase for 128 bits, NFKC/lowercase fixed point, separators, duplicates, diacritic collisions, 3 to 9 characters, mixed Latin/Cyrillic/Greek, list SHA-256, review record. Shared 3-letter prefixes are a warning. |
-| `regression_map.py` | SG-21, IMP-RM6-012 | each closed finding in `process/audits/AUDIT-*.md` has a test (or at least a check script) that names it, or a test the report cites |
-| `contrast_check.py` | 26 §8 and §13.1, A11Y-005, A11Y-009 | WCAG contrast of the token pairs in the source UI stylesheet, light and dark; literal colours that bypass tokens |
+| `wordlist_admission.py LIST --locale LL --record R.json` | ADR-047(6), 26 §12.7, I18N-017 | size >= 2048, words per passphrase for 128 bits, NFKC/lowercase fixed point, separators, duplicates, diacritic collisions, 3 to 9 characters, invisible characters, mixed Latin/Cyrillic/Greek, list SHA-256, review record with two reviewers from different organisations. Shared 3-letter prefixes are a warning. |
+| `regression_map.py` | SG-21, IMP-RM6-012 | each closed finding in `process/audits/AUDIT-*.md` has a test (or at least a check script) that names it, or a test the report cites. Text that denies coverage, commented-out tests and ignored or skipped tests do not count. A report or table row it cannot read is an error. |
+| `contrast_check.py` | 26 §8 and §13.1, A11Y-005, A11Y-009 (focus colour contrast only) | WCAG contrast of the token pairs in the source UI stylesheet, light and dark; known ways around the tokens. A removed or thin focus outline is a warning. |
 | `advisory_lint.py ADVISORY.md` / `--template` | 37 §7, SAP-023, SAP-024 | mandatory sections and fields, CVSS 4.0 base metrics, AIR severity floor, source-facing notice, banned claims |
 | `securitytxt_lint.py FILE` / `--templates` | RFC 9116, 37 §6.1 | required fields, URI schemes, expiry; templates hold TODO values only |
 | `gate_map.py` | RM-0 step 0.10, SDL-063 | every id of specs/29 and specs/30 is named by a gate in 27 §13.1 |
@@ -34,22 +34,27 @@ level need people. The record says they looked:
 ```json
 {"locale": "de", "list_sha256": "<printed by the tool>", "word_count": 12,
  "date": "2027-01-31",
- "reviewers": [{"name": "...", "native_speaker": true}, {"name": "...", "native_speaker": true}],
+ "reviewers": [{"name": "...", "organisation": "...", "native_speaker": true},
+               {"name": "...", "organisation": "...", "native_speaker": true}],
  "attestations": {"no_homophones": true, "no_offensive_words": true, "common_vocabulary": true}}
 ```
 
-The tool does not verify who wrote the record or any signature on it. The list file is one
+The two reviewers must not be employed by the same organisation (36 §15.6); a reviewer with no
+employer writes their own name. The tool does not verify who wrote the record, any signature on
+it, or that the employers are true or really independent. The list file is one
 word per line, or the dice format `11111<TAB>word`; `#` starts a comment line.
 
 ## Limits
 
 - The regression map and the gate map match text. They run no test, and they cannot show
-  that a test failed before its fix.
+  that a test failed before its fix. An empty test body counts, and a denial of coverage is
+  recognised only on the same line as the finding id.
 - The regression map reads audit reports as written. A finding whose status it cannot read
   is reported, not assumed closed.
 - The contrast pair table is written by hand. A new colour token with no pair is an error,
   but a new combination of two existing tokens is not noticed. Forced-colors mode and
-  rendering are not checked.
+  rendering are not checked, and the list of ways around the tokens is not complete (images
+  and `all:unset` are two that pass).
 - `normalize` in `wordlist_rules.py` copies candor-core's rule for checking only. Python
   and Rust may ship different Unicode versions, so a list also has to load in
   `Wordlist::from_words` before it is enabled.

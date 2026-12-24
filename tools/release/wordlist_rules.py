@@ -30,6 +30,18 @@ _DIACRITICS = (
 # Letters that carry a stroke or ligature and have no decomposition.
 _FOLD = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ŧ": "t", "ı": "i", "æ": "ae", "œ": "oe"})
 _CONFUSABLE_SCRIPTS = ("LATIN", "CYRILLIC", "GREEK")
+# Unicode Default_Ignorable_Code_Point: rendered as nothing, although some are letters or
+# marks (variation selectors, Hangul fillers, combining grapheme joiner).
+_INVISIBLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
+def invisible(c):
+    return any(a <= ord(c) <= b for a, b in _INVISIBLE)
 
 
 def normalize(text):
@@ -80,6 +92,8 @@ def word_problems(word):
         out.append("changes under normalization")
     if any(c not in SEPARATORS and unicodedata.category(c)[0] not in "LM" for c in word):
         out.append("has a character that is not a letter or combining mark")
+    if any(map(invisible, word)):
+        out.append("has an invisible character")
     if len(_scripts(word)) > 1:
         out.append("mixes look-alike scripts")
     length = len(unicodedata.normalize("NFKC", word))

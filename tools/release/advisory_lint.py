@@ -41,6 +41,10 @@ FIELDS = {
 }
 CVSS_BASE = {"AV": "NALP", "AC": "LH", "AT": "NP", "PR": "NLH", "UI": "NPA",
              "VC": "HLN", "VI": "HLN", "VA": "HLN", "SC": "HLN", "SI": "HLN", "SA": "HLN"}
+NOTICE_MIN_CHARS = 30  # letters and digits; shorter cannot say what a source needs to know
+# "None of your messages ..." is a notice; "None." and "N/A, ..." are not
+_NO_NOTICE = re.compile(r"(?i)\W*(?:(?:none|nothing)\s*(?:$|[.,;:(\u2014])|n\s*/\s*a\b|n\.a\.|not applicable\b|"
+                        r"no notice(?: is)?(?: needed| required)\b)")
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _PLACEHOLDER = re.compile(r"\b(?:TODO|TBD|FIXME|XXX)\b|<(?!https?:|mailto:)[^>\n]*>")
 
@@ -114,8 +118,10 @@ def check_advisory(text):
     air, severity = values.get("AIR"), values.get("Severity")
     if air and severity and SEVERITY.index(severity) < SEVERITY.index(AIR_FLOOR[air]):
         errors.append(f"AIR {air} needs severity {AIR_FLOOR[air]} or higher, not {severity} (37 §8.2)")
-    if air in ("A2", "A3") and not bodies.get(NOTICE):
-        errors.append(f"AIR {air} needs a non-empty '{NOTICE}' section (SAP-024)")
+    notice = bodies.get(NOTICE, "")
+    if air in ("A2", "A3") and (_NO_NOTICE.match(notice) or sum(map(str.isalnum, notice)) < NOTICE_MIN_CHARS):
+        errors.append(f"AIR {air} needs a non-empty '{NOTICE}' section in plain language, not "
+                      f"'none' or 'n/a' (SAP-024)")
     for paragraph in re.split(r"\n\s*\n", clean):
         flat = " ".join(paragraph.split())
         errors += [f"claim not allowed ({rule}): {flat[max(0, at - 20):at + 40]!r}"

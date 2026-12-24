@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Token contrast check of the source UI stylesheet (26 §8, §13.1; A11Y-005, A11Y-009).
+"""Token contrast check of the source UI stylesheet (26 §8, §13.1; A11Y-005, and the focus
+colour contrast part of A11Y-009).
 
 Computes WCAG 2.x contrast ratios for the declared token pairs, light and dark. The pair
 table is written by hand: the tool does not work out which element is drawn on which. It
 does not render and does not check forced-colors mode (system colours). Read-only.
+
+A11Y-009 is only partly covered: a `:focus` rule that removes the outline or makes it thinner
+than 3px is a warning, not an error, and "never obscured" is not checked at all.
 
 Usage: python3 tools/release/contrast_check.py [--css FILE]
 Exit codes: 0 pass, 1 a pair fails or a colour escapes the check, 2 could not check.
@@ -14,7 +18,7 @@ import pathlib
 import sys
 
 from toolpath import ROOT, guarded, read
-from css_tokens import themes
+from css_tokens import parse, themes
 
 CSS = "crates/candor-source-ui/static/source.css"
 TEXT, BODY_TARGET, NON_TEXT = 4.5, 7.0, 3.0
@@ -46,10 +50,27 @@ def ratio(a, b):
     return (high + 0.05) / (low + 0.05)
 
 
+def focus_warnings(css):
+    """A11Y-009: `:focus` rules whose outline is removed or thinner than 3px."""
+    out = []
+    for _, selector, declarations in parse(css):
+        if ":focus" not in selector:
+            continue
+        for name, value in declarations:
+            if name.lower() not in ("outline", "outline-width", "outline-style"):
+                continue
+            words = value.lower().split()
+            thin = any(w.endswith("px") and w[:-2].replace(".", "", 1).isdigit() and float(w[:-2]) < 3
+                       for w in words)
+            if thin or {"none", "0", "thin"} & set(words):
+                out.append(f"A11Y-009: {selector} removes or thins the focus outline ({name}:{value})")
+    return out
+
+
 def check(css, pairs=PAIRS):
     """(results, errors, warnings); results are (theme, fg, bg, ratio, minimum, use)."""
     resolved, used, errors = themes(css)
-    results, warnings = [], []
+    results, warnings = [], focus_warnings(css)
     paired = {t for p in pairs for t in p[:2]}
     errors += [f"token {t} is used but is in no contrast pair" for t in sorted(used - paired)]
     for theme, tokens in resolved.items():

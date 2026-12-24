@@ -6,10 +6,13 @@ Also read: inline `XXX-01: **Fixed` / `**Status: XXX-01 Fixed` statements.
 A finding is defined by a `### AUD-...` heading, a `**AUD-...**` paragraph, or a row of a
 table that has Title and Status columns. The status that comes last in the report wins:
 `- Status:` lines, rows of any table with a status column, and lead-disposition bullets.
-A finding with no status is reported as such, never guessed.
+A finding with no status is reported as such, never guessed. A clause that denies a test
+("Regression test: none", "`x` does not cover this") cites nothing.
 """
 import dataclasses
 import re
+
+from evidence import affirmed
 
 ID = r"AUD-(?:[A-Z0-9]+-)+\d{2}"
 _HEADING = re.compile(rf"^(#{{1,6}})\s+(?:({ID})\b)?")
@@ -75,6 +78,14 @@ def test_names(text):
     return out
 
 
+def _cite(finding, line):
+    """Record the test names that `line` cites or claims for `finding`."""
+    line = affirmed(line)
+    finding.cited |= test_names(line)
+    for m in _CLAIMED.finditer(line):
+        finding.claimed |= test_names(m.group(1))
+
+
 def _cells(line):
     return [c.strip() for c in _SPLIT.split(line.strip().strip("|"))]
 
@@ -129,9 +140,7 @@ def parse_report(report, text):
         elif field:
             events.append((i, current.ident.split("-")[-2:], field.group(2), line, False))
         if "regression" in line.lower():
-            current.cited |= test_names(line)
-            for m in _CLAIMED.finditer(line):
-                current.claimed |= test_names(m.group(1))
+            _cite(current, line)
 
     prefixes = {ident.split("-")[-2]: ident.rsplit("-", 2)[0] for ident in findings}
     for i, header, row in _tables(lines):
@@ -158,10 +167,9 @@ def parse_report(report, text):
             continue
         if status is not None:
             finding.status = status
-        finding.cited |= test_names(line)
-        for m in _CLAIMED.finditer(line):
-            finding.claimed |= test_names(m.group(1))
+        _cite(finding, line)
         if planned:  # "Test to add" columns: claimed only when the cell is just the name
+            planned = affirmed(planned)
             finding.cited |= test_names(planned)
             if _BARE.match(planned):
                 finding.claimed |= test_names(planned)

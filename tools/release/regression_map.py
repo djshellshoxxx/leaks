@@ -10,12 +10,17 @@ For every closed finding in process/audits/AUDIT-*.md it looks for:
   rule  only a lint, check script, workflow or lint configuration names the id.
 A closed finding with neither is unmapped.
 
+Not evidence (see evidence.py): a line that says it is not covered (listed as such),
+commented-out tests, `#[ignore]` or skipped tests with the comments directly above them.
+A report with no parsable finding, or a row or status statement for an id that no report
+defines, is a violation: the finding would otherwise vanish.
+
 This is textual evidence. It does not run a test and cannot show that a test failed before
 the fix (the red-to-green half of IMP-RM6-012 stays a review step).
 
 Usage: python3 tools/release/regression_map.py [--root DIR] [--json] [--report-only]
-Exit codes: 0 every closed finding is mapped (or --report-only), 1 unmapped findings or
-findings without a readable status, 2 could not check.
+Exit codes: 0 every closed finding is mapped (or --report-only), 1 unmapped findings,
+findings without a readable status or findings that could not be read, 2 could not check.
 """
 import argparse
 import json
@@ -25,6 +30,7 @@ import sys
 
 from toolpath import ROOT, CannotCheck, guarded, read, walk
 import audit_findings
+import evidence
 from cargo_tree import WORK_DIRS
 from test_map import SCAN_DIRS, kind_of, test_region
 
@@ -72,9 +78,20 @@ def test_modules(root, paths):
     return out
 
 
+def _ids(line):
+    """Full and short finding ids named in `line`, slash lists written out."""
+    out = []
+    for pattern, full in ((_FULL, True), (_SHORT, False)):
+        for m in pattern.finditer(line):
+            prefix = m.group(0).rsplit("-", 1)[0] if full else m.group(1)
+            out += [f"{prefix}-{n}" for n in (m.group(2), *m.group(3).split("/")[1:])]
+    return out
+
+
 def index(root):
-    """(mentions {full or short id: {kind: files}}, any test-code name, real test names, test files)."""
-    mentions, names, tests, files = {}, {}, {}, set()
+    """(mentions {full or short id: {kind: files}}, any test-code name, real test names,
+    test files, lines not counted because they say "not covered")."""
+    mentions, names, tests, files, negated = {}, {}, {}, set(), []
     paths = walk(root, SCAN_DIRS, prune=lambda d: WORK_DIRS.fullmatch(d) is not None)
     paths += [f for f in RULE_FILES if (root / f).is_file()]
     whole = test_modules(root, paths)
@@ -88,24 +105,27 @@ def index(root):
         text = read(root / rel)
         if kind == "test":
             text = text if rel in whole else test_region(rel, text)
+            text, code = evidence.live(rel, text)
             files.add(rel)
             path = pathlib.PurePosixPath(rel)
             pattern = _FUNCTIONS.get(path.suffix)
-            for name in pattern.findall(text) if pattern else ():
+            for name in pattern.findall(code) if pattern else ():
                 names.setdefault(name, set()).add(rel)
             if "tests" in path.parts[:-1]:  # an integration or UI test file is itself a test
                 names.setdefault(path.stem, set()).add(rel)
                 tests.setdefault(path.stem, set()).add(rel)
-            for a, b in _ATTRIBUTED.findall(text):
+            for a, b in _ATTRIBUTED.findall(code):
                 tests.setdefault(a or b, set()).add(rel)
-            for area, number in _ID_IN_NAME.findall(text):
+            for area, number in _ID_IN_NAME.findall(code):
                 mentions.setdefault(f"{area.upper()}-{number}", {}).setdefault(kind, set()).add(rel)
-        for pattern, full in ((_FULL, True), (_SHORT, False)):
-            for m in pattern.finditer(text):
-                for number in (m.group(2), *m.group(3).split("/")[1:]):
-                    key = (f"{m.group(0).rsplit('-', 1)[0]}-{number}" if full else f"{m.group(1)}-{number}")
-                    mentions.setdefault(key, {}).setdefault(kind, set()).add(rel)
-    return mentions, names, tests, files
+        for n, line in enumerate(text.split("\n"), 1):
+            found = _ids(line)
+            if found and evidence.says_not_covered(line):
+                negated.append({"file": rel, "line": n, "ids": sorted(set(found))})
+                continue
+            for key in found:
+                mentions.setdefault(key, {}).setdefault(kind, set()).add(rel)
+    return mentions, names, tests, files, negated
 
 
 def _named(finding_names, names, files):
@@ -124,14 +144,19 @@ def _named(finding_names, names, files):
 def report(root=ROOT):
     root = pathlib.Path(root).resolve()
     parsed = reports(root)
-    mentions, names, tests, files = index(root)
+    mentions, names, tests, files, negated = index(root)
     everything = [f for findings, _ in parsed.values() for f in findings.values()]
     idents, shorts = {}, {}
     for f in everything:
         idents.setdefault(f.ident, []).append(f.report)
         shorts.setdefault(f.short, set()).add(f.ident)
     out = {"schema": 1, "findings": [], "duplicate_ids": {i: sorted(r) for i, r in sorted(idents.items())
-                                                          if len(r) > 1}}
+                                                          if len(r) > 1},
+           "not_counted": negated,
+           "reports_without_findings": sorted(rel for rel, (found, _) in parsed.items() if not found),
+           # an id some report defines is a cross-reference; any other one was lost
+           "undefined_ids": {rel: lost for rel, (_, foreign) in sorted(parsed.items())
+                             if (lost := [i for i in foreign if i not in shorts])}}
     for f in sorted(everything, key=lambda f: (f.report, f.ident)):
         hits = [mentions.get(f.ident, {})]
         if len(shorts[f.short]) == 1:  # a short id used by two areas proves nothing
@@ -150,7 +175,10 @@ def report(root=ROOT):
 def violations(r):
     closed = [f for f in r["findings"] if f["state"] == "closed" and f["mapping"] == "none"]
     unread = [f for f in r["findings"] if f["state"] in ("none", "unclear")]
-    return closed, unread
+    lost = [f"NO FINDINGS PARSED {rel}" for rel in r["reports_without_findings"]]
+    lost += [f"ROW OR STATUS FOR AN UNDEFINED ID {i} in {rel}"
+             for rel, ids in r["undefined_ids"].items() for i in ids]
+    return closed, unread, lost
 
 
 def table(r):
@@ -161,9 +189,12 @@ def table(r):
     out = [f"findings {len(r['findings'])}: " + ", ".join(f"{k} {len(v)}" for k, v in sorted(count.items()))]
     out.append("closed: " + ", ".join(f"mapped to {k} {sum(f['mapping'] == k for f in closed)}"
                                       for k in ("test", "rule", "none")))
-    unmapped, unread = violations(r)
+    unmapped, unread, lost = violations(r)
     out += [f"UNMAPPED {f['id']} ({f['severity']}) {f['report']}" for f in unmapped]
     out += [f"NO READABLE STATUS {f['id']} {f['report']}: {f['status']!r}" for f in unread]
+    out += lost
+    out += [f"says not covered (not counted): {x['file']}:{x['line']}: {' '.join(x['ids'])}"
+            for x in r["not_counted"]]
     out += [f"rule only (no regression test) {f['id']}: {', '.join(f['rules'])}"
             for f in closed if f["mapping"] == "rule"]
     out += [f"cited test not found {f['id']}: {', '.join(f['cited_but_missing'])}"
