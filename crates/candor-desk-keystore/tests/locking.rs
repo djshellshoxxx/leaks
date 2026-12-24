@@ -109,8 +109,6 @@ fn a_lock_while_the_user_touches_the_token_wins() {
         Err(KeystoreError::Locked)
     );
     assert!(!ks.poll());
-    // A signal raised before the attempt belongs to the previous session.
-    ks.lock_signal().raise(LockReason::OsLock);
     let _ = unlock(&mut ks).unwrap();
     // Re-enrolment interrupted by a lock leaves the old file intact.
     let before = ks.to_bytes().unwrap();
@@ -121,6 +119,55 @@ fn a_lock_while_the_user_touches_the_token_wins() {
     );
     assert_eq!(ks.to_bytes().unwrap(), before);
     let _ = unlock(&mut ks).unwrap();
+}
+
+/// A lock event that nobody has handled yet refuses the attempt, before the token is asked,
+/// and listeners learn the real reason.
+#[test]
+fn a_pending_lock_signal_refuses_the_unlock() {
+    let clock = Clock::default();
+    let mut ks = hardware_keystore(&clock);
+    let seen = Listener::default();
+    ks.add_lock_listener(Box::new(seen.clone()));
+    for expected in [vec![LockReason::OsLock], vec![LockReason::OsLock]] {
+        // First with an open session, then with a locked keystore.
+        ks.lock_signal().raise(LockReason::OsLock);
+        let mut t = Token::new(1);
+        t.during = Some(Box::new(|| panic!("token was asked")));
+        assert_eq!(
+            ks.unlock(0, &mut t, &TestKdf, UnlockContext::default()),
+            Err(KeystoreError::Locked)
+        );
+        assert!(!ks.poll());
+        assert_eq!(seen.seen(), expected);
+    }
+    // The event is handled now, so the next attempt works.
+    let _ = unlock(&mut ks).unwrap();
+}
+
+/// A purge that fails must leave the cache closed, not open with an erased case in it.
+#[test]
+fn a_failed_purge_keeps_cached_cases_closed() {
+    let clock = Clock::default();
+    let mut ks = hardware_keystore(&clock);
+    ks.apply_erasure_log(&ErasureLog(vec![])).unwrap();
+    ks.cache_case_keys(&[([7; 16], 1, &CaseKey::from_bytes([8; 32]))])
+        .unwrap();
+    // At the last generation no further change can be sealed.
+    let mut o = Opened::new(&ks.to_bytes().unwrap());
+    o.index[1..9].fill(0xFF);
+    let mut ks = load(&clock, &o.close());
+    let _ = unlock(&mut ks).unwrap();
+    ks.apply_erasure_log(&ErasureLog(vec![])).unwrap();
+    ks.with_case_key(&[7; 16], 1, |_| ()).unwrap();
+    assert_eq!(
+        ks.apply_erasure_log(&ErasureLog(vec![[7; 16]])),
+        Err(KeystoreError::Full)
+    );
+    assert_eq!(
+        ks.with_case_key(&[7; 16], 1, |_| ()),
+        Err(KeystoreError::ErasureLogUnverified)
+    );
 }
 
 #[test]

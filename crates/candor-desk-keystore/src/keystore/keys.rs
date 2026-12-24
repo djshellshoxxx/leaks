@@ -110,12 +110,12 @@ impl DeskKeystore {
         if key_id == INDEX_KEY_ID {
             return Err(KeystoreError::Crypto(candor_core::Error::InvalidKey));
         }
-        self.insert(&[(RecordId::Key { role, key_id }, secret)])
+        self.insert(core::iter::once((RecordId::Key { role, key_id }, secret)))
     }
 
     /// Ids of the stored keys with this role.
     pub fn key_ids(&mut self, role: KeyRole) -> Result<Vec<[u8; 32]>> {
-        let keys = self.live()?.records.keys();
+        let keys = self.live()?.records.ids();
         Ok(keys
             .filter_map(|id| match id {
                 RecordId::Key { role: r, key_id } if *r == role => Some(*key_id),

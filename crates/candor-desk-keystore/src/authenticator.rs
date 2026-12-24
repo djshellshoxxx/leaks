@@ -171,7 +171,8 @@ pub enum Enrolment<'a, 'b> {
     /// CE only, when no hardware token is available.
     SoftwareFallback(&'a mut dyn Authenticator),
     /// Re-enrolment only: the single token left after another was lost or compromised
-    /// (15 §4.2 item 5). The keystore reports `needs_authenticator` until fixed.
+    /// (15 §4.2 item 5). It must already be enrolled. The keystore reports
+    /// `needs_authenticator` until fixed.
     RemainingAfterLoss(&'a mut dyn Authenticator),
 }
 

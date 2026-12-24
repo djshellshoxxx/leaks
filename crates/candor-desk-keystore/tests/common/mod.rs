@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test doubles. `TestKdf` is NOT the specified key derivation (that needs `candor-core`, see
 //! SPEC-NOTES); it only has the right shape: deterministic, and different for each input.
-#![allow(dead_code, clippy::unwrap_used)] // each test binary uses a part of this module
+// Each test binary uses a part of this module.
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing
+)]
 
 use candor_core::hash::sha256;
+use candor_core::record::{RecordAad, open_record, seal_record};
 use candor_core::secret::{AeadKey, Secret32};
 use candor_desk_keystore::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -158,5 +165,86 @@ pub struct ErasureLog(pub Vec<[u8; 16]>);
 impl VerifiedErasureLog for ErasureLog {
     fn erased_cases(&self) -> &[[u8; 16]] {
         &self.0
+    }
+}
+
+pub const RECORD: usize = 79;
+const SLOT: usize = 1 + 32 + 2 + 16 + RECORD;
+/// First record in a file sealed to two test tokens.
+pub const RECORDS_AT: usize = 12 + 2 * SLOT + 4;
+
+/// The AADs of 04 §9.9 and §9.10, written out here so that the crate is checked against them.
+pub fn key_aad(key_id: [u8; 32]) -> RecordAad {
+    RecordAad::DeskKeystore {
+        user_id: OWNER.user_id,
+        device_id: OWNER.device_id,
+        key_id,
+    }
+}
+
+pub fn case_aad(case_id: [u8; 16], version: u32) -> RecordAad {
+    RecordAad::DeskCaseKeyCache {
+        user_id: OWNER.user_id,
+        device_id: OWNER.device_id,
+        case_id,
+        version,
+    }
+}
+
+/// Open the K11 record of slot `slot` as its token would, with `aad_slot` in the AAD.
+pub fn slot_k11(file: &[u8], slot: u8, aad_slot: u8) -> candor_core::Result<Vec<u8>> {
+    let s = &file[12 + usize::from(slot) * SLOT..][..SLOT];
+    let k10 = sha256(&[&[slot + 1; 32], &s[1..33], &s[35..51]]);
+    let slot_key = TestKdf.slot_key(&Secret32::from_bytes(k10), &OWNER.device_id)?;
+    let aad = RecordAad::DeskKeystoreSlot {
+        user_id: OWNER.user_id,
+        device_id: OWNER.device_id,
+        slot: aad_slot,
+    };
+    open_record(&slot_key, &aad, &s[51..]).map(|k| k.to_vec())
+}
+
+/// A file taken apart with its K11, to check records one by one and to build files that are
+/// consistent except for one defect.
+pub struct Opened {
+    k11: AeadKey,
+    file: Vec<u8>,
+    pub index: Vec<u8>,
+}
+
+impl Opened {
+    pub fn new(file: &[u8]) -> Self {
+        let k11 = AeadKey::from_slice(&slot_k11(file, 0, 0).unwrap()).unwrap();
+        let n = u32::from_be_bytes(file[RECORDS_AT - 4..RECORDS_AT].try_into().unwrap());
+        let index_at = RECORDS_AT + n as usize * RECORD + 4;
+        let index = open_record(&k11, &key_aad([0; 32]), &file[index_at..]).unwrap();
+        Self {
+            k11,
+            file: file[..index_at - 4].to_vec(),
+            index: index.to_vec(),
+        }
+    }
+
+    pub fn open(&self, n: usize, aad: &RecordAad) -> candor_core::Result<Vec<u8>> {
+        let at = RECORDS_AT + n * RECORD;
+        open_record(&self.k11, aad, &self.file[at..at + RECORD]).map(|p| p.to_vec())
+    }
+
+    /// Replace record `n` and its hash in the index.
+    pub fn replace(&mut self, n: usize, aad: &RecordAad, secret: &[u8; 32]) {
+        let sealed = seal_record(&self.k11, 1, aad, secret).unwrap();
+        let at = RECORDS_AT + n * RECORD;
+        self.file[at..at + RECORD].copy_from_slice(&sealed);
+        let hash_at = 49 + n * 69 + 37;
+        self.index[hash_at..hash_at + 32].copy_from_slice(&sha256(&[&sealed]));
+    }
+
+    /// The file with its index sealed again.
+    pub fn close(&self) -> Vec<u8> {
+        let index = seal_record(&self.k11, 1, &key_aad([0; 32]), &self.index).unwrap();
+        let mut b = self.file.clone();
+        b.extend_from_slice(&u32::try_from(index.len()).unwrap().to_be_bytes());
+        b.extend_from_slice(&index);
+        b
     }
 }

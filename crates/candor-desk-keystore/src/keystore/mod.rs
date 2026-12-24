@@ -18,7 +18,7 @@ use candor_core::hash::sha256;
 use candor_core::record::open_record;
 use candor_core::secret::AeadKey;
 use sealing::{index_aad, new_k11, open_slot, record_aad, seal_container, seal_secret, seal_slots};
-use std::collections::BTreeSet;
+use zeroize::Zeroizing;
 
 /// The user and device a keystore belongs to. Not stored in the file: a wrong owner simply
 /// fails to unlock.
@@ -84,7 +84,8 @@ pub struct UnlockReport {
     pub protection: Protection,
     /// Fewer than two hardware authenticators are enrolled (KEY-067).
     pub needs_authenticator: bool,
-    /// `false` if there was nothing to compare the file's age with.
+    /// The file's age was compared with an anchor from outside the file, now or earlier in this
+    /// process, or the file was created here. `false`: the file may be an old copy.
     pub rollback_checked: bool,
 }
 
@@ -99,7 +100,7 @@ pub struct SlotInfo<'a> {
     pub credential: &'a [u8],
 }
 
-/// Everything that exists only while unlocked. Dropping it zeroizes K11.
+/// Everything that exists only while unlocked. Dropping it zeroizes K11 and the case ids.
 struct Session {
     k11: AeadKey,
     records: Records,
@@ -107,7 +108,8 @@ struct Session {
     custody: DeviceCustody,
     last_activity: u64,
     erasure_log_ok: bool,
-    erased: BTreeSet<[u8; 16]>,
+    /// Sorted.
+    erased: Zeroizing<Vec<[u8; 16]>>,
 }
 
 /// A Desk keystore, locked or unlocked.
@@ -119,6 +121,9 @@ pub struct DeskKeystore {
     config: KeystoreConfig,
     file: Container,
     seen: Option<KeystoreAnchor>,
+    /// Whether `seen` descends from an external anchor or from `create`. Without this, a file
+    /// first opened unchecked would later vouch for itself.
+    seen_vouched: bool,
     session: Option<Box<Session>>,
     signal: LockSignal,
     listeners: Vec<Box<dyn LockListener>>,
@@ -148,7 +153,7 @@ impl DeskKeystore {
         }
         let k11 = new_k11()?;
         let slots = seal_slots(&owner, &k11, 1, enrolment, config.fallback, kdf)?;
-        let records = Records::new();
+        let records = Records::with_capacity(0);
         let (file, anchor) = seal_container(&owner, &k11, 1, slots, &records, 1)?;
         let last_activity = config.clock.now_ms().ok_or(KeystoreError::Locked)?;
         Ok(Self {
@@ -156,6 +161,7 @@ impl DeskKeystore {
             config,
             file,
             seen: Some(anchor),
+            seen_vouched: true,
             session: Some(Box::new(Session {
                 k11,
                 records,
@@ -163,7 +169,7 @@ impl DeskKeystore {
                 custody,
                 last_activity,
                 erasure_log_ok: false,
-                erased: BTreeSet::new(),
+                erased: Zeroizing::default(),
             })),
             signal: LockSignal::default(),
             listeners: Vec::new(),
@@ -177,6 +183,7 @@ impl DeskKeystore {
             config,
             file: Container::decode(bytes)?,
             seen: None,
+            seen_vouched: false,
             session: None,
             signal: LockSignal::default(),
             listeners: Vec::new(),
@@ -234,6 +241,11 @@ impl DeskKeystore {
     }
 
     /// Unlock with the authenticator of slot `slot`. Locks first if already unlocked.
+    ///
+    /// If a [`LockSignal`] is pending, it is applied and this attempt is refused with
+    /// [`KeystoreError::Locked`] before the token is asked; the user may then try again. A
+    /// signal that [`Self::poll`] has already applied is not remembered, so the caller must
+    /// not offer to unlock while the OS session is locked.
     pub fn unlock(
         &mut self,
         slot: u8,
@@ -241,9 +253,11 @@ impl DeskKeystore {
         kdf: &dyn DeskKdf,
         context: UnlockContext,
     ) -> Result<UnlockReport> {
+        if let Some(reason) = self.signal.take() {
+            self.lock(reason);
+            return Err(KeystoreError::Locked);
+        }
         self.lock(LockReason::User);
-        // From here on, a lock raised while the user touches the token wins.
-        self.signal.take();
         if self.config.fallback == FallbackPolicy::HardwareOnly
             && self.protection() != Protection::Hardware
         {
@@ -273,6 +287,7 @@ impl DeskKeystore {
         }
         let last_activity = self.config.clock.now_ms().ok_or(KeystoreError::Locked)?;
         self.seen = Some(anchor);
+        self.seen_vouched |= context.anchor.is_some();
         self.session = Some(Box::new(Session {
             k11,
             records,
@@ -280,7 +295,7 @@ impl DeskKeystore {
             custody: context.custody,
             last_activity,
             erasure_log_ok: false,
-            erased: BTreeSet::new(),
+            erased: Zeroizing::default(),
         }));
         if !self.poll() {
             return Err(KeystoreError::Locked);
@@ -288,11 +303,11 @@ impl DeskKeystore {
         Ok(UnlockReport {
             protection: self.protection(),
             needs_authenticator: self.needs_authenticator(),
-            rollback_checked: known.iter().any(Option::is_some),
+            rollback_checked: self.seen_vouched,
         })
     }
 
-    /// Lock now: zeroize K11, forget the index, then tell the listeners. No effect if locked.
+    /// Lock now: zeroize K11, wipe the index, then tell the listeners. No effect if locked.
     pub fn lock(&mut self, reason: LockReason) {
         if let Some(session) = self.session.take() {
             drop(session);
@@ -341,12 +356,23 @@ impl DeskKeystore {
 
     /// Replace all authenticators. A new K11 is generated and every record is sealed again, so
     /// a lost token cannot open files written from now on. It can still open older copies.
+    ///
+    /// [`Enrolment::RemainingAfterLoss`] accepts only an authenticator that is already enrolled.
     pub fn re_enrol(
         &mut self,
         enrolment: Enrolment<'_, '_>,
         kdf: &dyn DeskKdf,
     ) -> Result<KeystoreAnchor> {
         self.live()?;
+        if let Enrolment::RemainingAfterLoss(t) = &enrolment
+            && !self
+                .file
+                .slots
+                .iter()
+                .any(|s| s.kind == t.kind() && s.credential == t.credential())
+        {
+            return Err(KeystoreError::EnrolmentRule);
+        }
         let version = self
             .file
             .k11_version
@@ -363,11 +389,11 @@ impl DeskKeystore {
         )?;
         let owner = self.owner;
         let s = self.live()?;
-        let mut records = Records::new();
-        for (id, sealed) in &s.records {
+        let mut records = Records::with_capacity(s.records.len());
+        for (id, sealed) in s.records.iter() {
             let aad = record_aad(&owner, id);
             let secret = open_record(&s.k11, &aad, sealed).map_err(|_| KeystoreError::Integrity)?;
-            records.insert(*id, seal_secret(&k11, version, &aad, &secret)?);
+            records.push(*id, seal_secret(&k11, version, &aad, &secret)?)?;
         }
         let generation = next(s.generation)?;
         let (file, anchor) = seal_container(&owner, &k11, version, slots, &records, generation)?;
@@ -401,25 +427,31 @@ impl DeskKeystore {
     }
 
     /// Seal new secrets and store them in one change. Existing ids are refused.
-    fn insert(&mut self, new: &[(RecordId, &[u8; 32])]) -> Result<KeystoreAnchor> {
+    fn insert<'a>(
+        &mut self,
+        new: impl ExactSizeIterator<Item = (RecordId, &'a [u8; 32])>,
+    ) -> Result<KeystoreAnchor> {
         let owner = self.owner;
         let version = self.file.k11_version;
         let s = self.live()?;
-        let mut records = s.records.clone();
-        for (id, secret) in new {
-            let sealed = seal_secret(&s.k11, version, &record_aad(&owner, id), secret.as_slice())?;
-            if records.insert(*id, sealed).is_some() {
-                return Err(KeystoreError::AlreadyExists);
-            }
+        let mut records = Records::with_capacity(s.records.len().saturating_add(new.len()));
+        for (id, sealed) in s.records.iter() {
+            records.push(*id, *sealed)?;
         }
-        self.commit(records)
+        for (id, secret) in new {
+            let sealed = seal_secret(&s.k11, version, &record_aad(&owner, &id), secret)?;
+            records.push(id, sealed)?;
+        }
+        self.commit(records.sorted()?)
     }
 
     /// Remove every record that matches; no new generation if none does.
     fn remove_where(&mut self, matches: impl Fn(&RecordId) -> bool) -> Result<usize> {
         let s = self.live()?;
-        let mut records = s.records.clone();
-        records.retain(|id, _| !matches(id));
+        let mut records = Records::with_capacity(s.records.len());
+        for (id, sealed) in s.records.iter().filter(|(id, _)| !matches(id)) {
+            records.push(*id, *sealed)?;
+        }
         let removed = s.records.len().saturating_sub(records.len());
         if removed > 0 {
             self.commit(records)?;

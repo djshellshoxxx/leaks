@@ -18,8 +18,7 @@ use candor_core::Suite;
 use candor_core::hash::sha256;
 use candor_core::record::{RECORD_HEADER_LEN, record_header};
 use candor_core::suite::AEAD_TAG_LEN;
-use std::collections::BTreeMap;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAGIC: &[u8; 4] = b"CDKS";
 const VERSION: u8 = 1;
@@ -69,6 +68,18 @@ pub(crate) enum RecordId {
 impl core::fmt::Debug for RecordId {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("RecordId(<redacted>)")
+    }
+}
+
+impl Zeroize for RecordId {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Key { key_id, .. } => key_id.zeroize(),
+            Self::CaseKey { case_id, version } => {
+                case_id.zeroize();
+                version.zeroize();
+            }
+        }
     }
 }
 
@@ -279,8 +290,63 @@ impl Container {
     }
 }
 
-/// Records by id, still sealed.
-pub(crate) type Records = BTreeMap<RecordId, SealedKey>;
+/// Records in ascending order of id, still sealed.
+///
+/// The ids include case ids, so the buffer is wiped on drop. It never grows, because a
+/// reallocation would leave an unwiped copy. A `BTreeMap` cannot give either guarantee.
+#[cfg_attr(test, derive(Debug, Clone, PartialEq))]
+pub(crate) struct Records(Vec<(RecordId, SealedKey)>);
+
+impl Drop for Records {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl Records {
+    /// Room for `n` records.
+    pub fn with_capacity(n: usize) -> Self {
+        Self(Vec::with_capacity(n))
+    }
+
+    /// Append a record; refused when the reserved room is used up. Call [`Self::sorted`]
+    /// afterwards unless ids are appended in order.
+    pub fn push(&mut self, id: RecordId, sealed: SealedKey) -> Result<()> {
+        if self.0.len() == self.0.capacity() {
+            return Err(KeystoreError::Full);
+        }
+        self.0.push((id, sealed));
+        Ok(())
+    }
+
+    /// Put the records in order. Fails if an id occurs twice.
+    pub fn sorted(mut self) -> Result<Self> {
+        // The unstable sort works in place; the stable one would allocate a buffer.
+        self.0.sort_unstable_by_key(|(id, _)| *id);
+        if self.0.is_sorted_by(|(a, _), (b, _)| a < b) {
+            Ok(self)
+        } else {
+            Err(KeystoreError::AlreadyExists)
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&RecordId, &SealedKey)> {
+        self.0.iter().map(|(id, sealed)| (id, sealed))
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &RecordId> {
+        self.0.iter().map(|(id, _)| id)
+    }
+
+    pub fn get(&self, id: &RecordId) -> Option<&SealedKey> {
+        let at = self.0.binary_search_by(|(i, _)| i.cmp(id)).ok()?;
+        self.0.get(at).map(|(_, sealed)| sealed)
+    }
+}
 
 /// Plaintext of the index record. It lists case ids, so it is wiped after use.
 pub(crate) fn encode_index(
@@ -300,7 +366,7 @@ pub(crate) fn encode_index(
     out.extend_from_slice(&k11_version.to_be_bytes());
     out.extend_from_slice(&sha256(&[prefix]));
     out.extend_from_slice(&u32_len(records.len())?);
-    for (id, rec) in records {
+    for (id, rec) in records.iter() {
         id.write(&mut out);
         out.extend_from_slice(&sha256(&[rec]));
     }
@@ -323,19 +389,16 @@ pub(crate) fn verify_index(index: &[u8], c: &Container) -> Result<(u64, Records)
     {
         return Err(KeystoreError::Integrity);
     }
-    let mut records = Records::new();
+    let mut records = Records::with_capacity(c.entries.len());
     for rec in &c.entries {
         let id = RecordId::read(&mut r)?;
-        if records
-            .last_key_value()
-            .is_some_and(|(last, _)| *last >= id)
-        {
+        if records.0.last().is_some_and(|(last, _)| *last >= id) {
             return Err(KeystoreError::Malformed("index order"));
         }
         if r.array::<32>()? != sha256(&[rec]) {
             return Err(KeystoreError::Integrity);
         }
-        records.insert(id, *rec);
+        records.push(id, *rec)?;
     }
     r.end()?;
     Ok((generation, records))
@@ -361,7 +424,7 @@ mod tests {
     }
 
     fn container() -> (Container, Records) {
-        let records = Records::from([
+        let records = Records(vec![
             (
                 RecordId::Key {
                     role: KeyRole::Identity,
@@ -389,7 +452,7 @@ mod tests {
                 slot(AuthenticatorKind::Fido2Prf, vec![1, 2, 3]),
                 slot(AuthenticatorKind::SoftwarePassphrase, vec![]),
             ],
-            entries: records.values().copied().collect(),
+            entries: records.iter().map(|(_, r)| *r).collect(),
             index: rec(1).to_vec(),
         };
         (c, records)
@@ -482,9 +545,11 @@ mod tests {
         let (mut c, records) = container();
         c.entries = vec![rec(1), rec(1)];
         let p = encode_prefix(1, &c.slots, 2).unwrap();
-        let ids: Vec<_> = records.keys().copied().collect();
+        let ids: Vec<_> = records.ids().copied().collect();
         for order in [[ids[1], ids[0]], [ids[0], ids[0]]] {
-            let mut i = encode_index(6, 1, &p, &Records::new()).unwrap().to_vec();
+            let mut i = encode_index(6, 1, &p, &Records::with_capacity(0))
+                .unwrap()
+                .to_vec();
             i[INDEX_FIXED - 1] = 2;
             for (id, e) in order.iter().zip(&c.entries) {
                 id.write(&mut i);
@@ -508,11 +573,39 @@ mod tests {
         );
         c.index = rec(1).to_vec();
         c.entries[0] = rec(2);
-        *records.first_entry().unwrap().get_mut() = c.entries[0];
+        records.0[0].1 = c.entries[0];
         assert_eq!(
             verify_index(&index(&c, &records), &c),
             Err(KeystoreError::Integrity)
         );
+    }
+
+    #[test]
+    fn records_sort_find_and_never_grow() {
+        let id = |version| RecordId::CaseKey {
+            case_id: [5; 16],
+            version,
+        };
+        let mut r = Records::with_capacity(3);
+        let room = r.0.capacity();
+        for v in [3, 1, 2] {
+            r.push(id(v), [v as u8; RECORD_LEN]).unwrap();
+        }
+        while r.len() < room {
+            r.push(id(9), [9; RECORD_LEN]).unwrap();
+        }
+        assert_eq!(r.push(id(4), [4; RECORD_LEN]), Err(KeystoreError::Full));
+        assert_eq!(r.0.capacity(), room);
+        r.0.truncate(3);
+        let mut r = r.sorted().unwrap();
+        assert!(r.ids().copied().eq([1, 2, 3].map(id)));
+        assert_eq!(r.get(&id(2)), Some(&[2; RECORD_LEN]));
+        assert_eq!(r.get(&id(4)), None);
+        r.0[2].0 = id(1);
+        assert_eq!(r.sorted(), Err(KeystoreError::AlreadyExists));
+        let mut wiped = id(7);
+        wiped.zeroize();
+        assert!(matches!(wiped, RecordId::CaseKey { case_id, version: 0 } if case_id == [0; 16]));
     }
 
     #[test]

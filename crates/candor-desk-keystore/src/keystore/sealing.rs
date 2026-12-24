@@ -178,7 +178,7 @@ pub(super) fn seal_container(
     let file = Container {
         k11_version: version,
         slots,
-        entries: records.values().copied().collect(),
+        entries: records.iter().map(|(_, sealed)| *sealed).collect(),
         index: seal_record(k11, version, &index_aad(owner), &index)?,
     };
     let digest = sha256(&[&file.encode()?]);

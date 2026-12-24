@@ -5,6 +5,7 @@ use super::{DeskKeystore, Session};
 use crate::error::{KeystoreError, Result};
 use crate::format::RecordId;
 use candor_core::secret::CaseKey;
+use zeroize::Zeroizing;
 
 /// An erasure log whose hash chain and K24 signature have been verified.
 ///
@@ -36,11 +37,18 @@ impl DeskKeystore {
     pub fn apply_erasure_log(&mut self, log: &dyn VerifiedErasureLog) -> Result<usize> {
         let s = self.live()?;
         s.erasure_log_ok = false;
-        s.erased.extend(log.erased_cases());
-        let erased = s.erased.clone();
-        let n = self.remove_where(
-            |id| matches!(id, RecordId::CaseKey { case_id, .. } if erased.contains(case_id)),
-        )?;
+        // Case ids: exact room up front and an in-place sort, so that no unwiped copy is left.
+        let new = log.erased_cases();
+        let room = s.erased.len().saturating_add(new.len());
+        let mut erased = Zeroizing::new(Vec::with_capacity(room));
+        erased.extend_from_slice(&s.erased);
+        erased.extend_from_slice(new);
+        erased.sort_unstable();
+        erased.dedup();
+        s.erased = erased.clone();
+        let n = self.remove_where(|id| {
+            matches!(id, RecordId::CaseKey { case_id, .. } if erased.binary_search(case_id).is_ok())
+        })?;
         self.live()?.erasure_log_ok = true;
         Ok(n)
     }
@@ -49,23 +57,23 @@ impl DeskKeystore {
     pub fn cache_case_keys(&mut self, keys: &[([u8; 16], u32, &CaseKey)]) -> Result<()> {
         let s = self.live()?;
         s.cases_open()?;
-        if keys.iter().any(|(case, _, _)| s.erased.contains(case)) {
+        if keys
+            .iter()
+            .any(|(case, _, _)| s.erased.binary_search(case).is_ok())
+        {
             return Err(KeystoreError::CaseErased);
         }
         if keys.is_empty() {
             return Ok(());
         }
-        let new: Vec<_> = keys
-            .iter()
-            .map(|(case_id, version, key)| {
-                let id = RecordId::CaseKey {
-                    case_id: *case_id,
-                    version: *version,
-                };
-                (id, key.expose())
-            })
-            .collect();
-        self.insert(&new).map(|_| ())
+        let new = keys.iter().map(|(case_id, version, key)| {
+            let id = RecordId::CaseKey {
+                case_id: *case_id,
+                version: *version,
+            };
+            (id, key.expose())
+        });
+        self.insert(new).map(|_| ())
     }
 
     /// Use a cached case key. The result is discarded if a lock arrives meanwhile.
@@ -94,7 +102,7 @@ impl DeskKeystore {
         let mut n = 0usize;
         let mut last = None;
         // Ids are ordered by case, so versions of one case are adjacent.
-        for id in self.live()?.records.keys() {
+        for id in self.live()?.records.ids() {
             if let RecordId::CaseKey { case_id, .. } = id
                 && last != Some(*case_id)
             {
