@@ -279,6 +279,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "candor-i18n-lint"
+version = "0.1.0"
+dependencies = [
+ "candor-core",
+ "fluent-syntax",
+ "proptest",
+ "serde",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "candor-intake-store"
 version = "0.1.0"
 dependencies = [
