@@ -2,8 +2,8 @@
 
 ## Status
 
-Per the README and `process/STATUS.md`: the specification set is a complete draft v1.0. Implemented
-and audited: the crypto library, safe file handling, audit log, source-facing pages, intake store,
+Per the README and `process/STATUS.md`: the specification set is a complete draft v1.0. Implemented,
+with internal AI-assisted audits only (no human or external audit): the crypto library, safe file handling, audit log, source-facing pages, intake store,
 sealer, intake web service and host configuration (RM-0 to most of RM-2). The internal case zone is
 partly started; later stages are not started. **Do not treat this repository as a working reporting
 system for real sources.**

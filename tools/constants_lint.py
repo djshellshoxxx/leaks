@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Spec-constant consistency lint (ADR-047(11); ST-167 / SG-25).
 
 Loads the canonical constants registry (tools/constants.json) and scans

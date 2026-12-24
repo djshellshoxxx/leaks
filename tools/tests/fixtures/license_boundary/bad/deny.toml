@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[licenses]
+allow = ["AGPL-3.0-or-later", "BUSL-1.1"]

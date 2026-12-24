@@ -2,7 +2,7 @@
 
 Licence: Apache-2.0 OR MIT (ADR-031). Trust tier T0 (27 §4); on the audit list.
 
-This crate is Candor's single audited safe-path API (ADR-027). Every filesystem
+This crate is Candor's single safe-path API (ADR-027; built, internal AI-assisted audit only). Every filesystem
 read or write of an object that exists because of source, recipient or server
 input must go through it: blobs, staging parts, extraction scratch and export
 packages. `scripts/lint-safefs.sh` fails CI when any other crate uses direct

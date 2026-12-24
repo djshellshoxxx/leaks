@@ -8,7 +8,7 @@ timestamps and the `24-LICENSING-BUSINESS-MODEL.md` §TEL metrics regime.
 
 **Log staff actions richly, source activity never.**
 
-**Implementation and assurance status (integration source `9097f75f6529ed3dfa259de20d2fa9c78f434bda`):** The table below describes coded interfaces and intended safeguards, **not an approved production deployment or audit pass**. [`process/STATUS.md`](../../process/STATUS.md) retains a **FAIL** gate for `candor-log`, including two High issues (LOG-02 residual channel and LOG-16) and Medium issues requiring fixes or written acceptance. The earlier [independent safefs/log audit](../../process/audits/AUDIT-RM1-safefs-log.md) is source- and date-scoped; do not treat older statements of passed checks as proof that subsequent changes were re-audited. See [`SPEC-NOTES.md`](SPEC-NOTES.md) for implementation deviations and unresolved integration decisions.
+**Implementation and assurance status (integration source `9097f75f6529ed3dfa259de20d2fa9c78f434bda`):** The table below describes coded interfaces and intended safeguards, **not an approved production deployment or audit pass**. [`process/STATUS.md`](../../process/STATUS.md) retains a **FAIL** gate for `candor-log`, including two High issues (LOG-02 residual channel and LOG-16) and Medium issues requiring fixes or written acceptance. The earlier [internal AI-assisted safefs/log audit](../../process/audits/AUDIT-RM1-safefs-log.md) is source- and date-scoped; do not treat older statements of passed checks as proof that subsequent changes were re-audited. See [`SPEC-NOTES.md`](SPEC-NOTES.md) for implementation deviations and unresolved integration decisions.
 
 ## What is in the crate
 
@@ -52,7 +52,7 @@ log.tick()?;                                          // at least every 5 minute
 The event schema has no general free-text message payload and uses sealed
 field types. This narrows accidental data exposure, but **does not prove that
 all arbitrary strings or source metadata are impossible to log**: the
-independent audit identified constructor/field laundering, diagnostic and
+internal AI-assisted audit identified constructor/field laundering, diagnostic and
 lint-enforcement gaps in its dated scope. Verify the current code and close
 remaining audit findings before making an operational privacy claim. Tests
 under `tests/ui/` and `tests/not_loggable.rs` are design evidence, not a
