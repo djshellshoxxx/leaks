@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a store contains, judged only by pinned keys and verified anchors.
 
-use crate::anchor::{AnchorFloor, AnchorLog};
+use crate::anchor::{AnchorFloor, AnchorLog, AnchoredLink};
 use crate::error::{Error, Refusal, Result, StoreError};
 use crate::ids::{ChainId, ObjectName, SetId};
 use crate::link::{LINK_LEN, SetLink, genesis_hash};
@@ -95,6 +95,11 @@ impl Catalog {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// What the anchors say about a chain position; `None` for the unanchored tail.
+    pub(crate) fn anchored_at(&self, chain: ChainId, seq: u64) -> Option<&AnchoredLink> {
+        self.anchors.chains.get(&chain).and_then(|m| m.get(&seq))
+    }
+
     /// First position after the anchored part and the link hash it must refer to.
     fn anchored_end(&self, chain: ChainId) -> (u64, [u8; 32]) {
         self.anchors
@@ -131,12 +136,7 @@ impl Catalog {
     fn check_prev(&self, link: &SetLink) -> Result<()> {
         let before = match link.seq.checked_sub(1) {
             None => Some(genesis_hash(link.chain)),
-            Some(s) => self
-                .anchors
-                .chains
-                .get(&link.chain)
-                .and_then(|m| m.get(&s))
-                .map(|a| a.hash),
+            Some(s) => self.anchored_at(link.chain, s).map(|a| a.hash),
         };
         // `None`: the predecessor is older than the oldest retained anchor.
         if before.is_none_or(|h| h == link.prev) {
@@ -189,8 +189,7 @@ impl Catalog {
         if link.chain != chain {
             return Err(Refusal::WrongSetType.into());
         }
-        let anchored = self.anchors.chains.get(&chain);
-        if let Some(a) = anchored.and_then(|m| m.get(&link.seq)) {
+        if let Some(a) = self.anchored_at(chain, link.seq) {
             if a.hash != link.link_hash() {
                 return Err(Refusal::AnchorMismatch.into());
             }

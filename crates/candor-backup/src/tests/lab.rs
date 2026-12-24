@@ -295,7 +295,12 @@ impl Lab {
 
     /// One nightly run: core, vault, erasure log and intake, then the anchor.
     pub fn night(&mut self, day: Day, run: u8, site: &Site) -> Night {
-        let n = Night {
+        let n = self.unanchored_night(day, run, site);
+        self.anchor(day);
+        n
+    }
+    pub fn unanchored_night(&mut self, day: Day, run: u8, site: &Site) -> Night {
+        Night {
             core: self.backup(SetType::Core, day, run, &site.core_items()),
             vault: self.backup(SetType::Erasure, day, run, &site.vault_items()),
             log: self.backup(
@@ -312,9 +317,7 @@ impl Lab {
                 )],
             ),
             intake: self.backup(SetType::Intake, day, run, &site.intake_items()),
-        };
-        self.anchor(day);
-        n
+        }
     }
 }
 
@@ -488,6 +491,9 @@ pub struct Target {
     pub counts_ok: bool,
     /// Reported as missing in addition to the real ones.
     pub also_missing: Vec<CaseRef>,
+    /// Running erasure log or deletion list.
+    pub running: Option<LogWitness>,
+    pub ignore_log: bool,
 }
 
 impl Target {
@@ -507,6 +513,8 @@ impl Target {
             ignore_holds: false,
             counts_ok: true,
             also_missing: Vec::new(),
+            running: None,
+            ignore_log: false,
         }
     }
     fn op(&mut self, name: &'static str) -> R<()> {
@@ -516,6 +524,21 @@ impl Target {
             return Err(SourceError::Failed);
         }
         self.log.push(name);
+        Ok(())
+    }
+    fn keep(&mut self, copies: &[&[u8]]) -> R<()> {
+        self.op("log")?;
+        let mut ends = Vec::new();
+        for c in copies {
+            let l: VerifiedLog<CaseRef> = ListVerifier.verify(c)?;
+            ends.push(LogWitness {
+                entries: l.first + l.entries.len() as u64,
+                head: l.entries.last().map_or([0; 32], |e| e.hash),
+            });
+        }
+        if !self.ignore_log {
+            self.running = ends.into_iter().max_by_key(|w| w.entries);
+        }
         Ok(())
     }
     /// A member could open the case: its row and its Erasure Key exist.
@@ -595,6 +618,12 @@ impl CoreTarget for Target {
     fn is_erased(&self, c: &CaseRef) -> R<bool> {
         Ok(!self.rows.contains(c) && !self.keys.contains(c))
     }
+    fn keep_erasure_log(&mut self, copies: &[&[u8]]) -> R<()> {
+        self.keep(copies)
+    }
+    fn erasure_log_ends_at(&self, head: &LogWitness) -> R<bool> {
+        Ok(self.running == Some(*head))
+    }
     fn apply_holds(&mut self, c: &[CaseRef]) -> R<()> {
         self.op("holds")?;
         if !self.ignore_holds {
@@ -627,6 +656,12 @@ impl IntakeTarget for Target {
     }
     fn is_deleted(&self, d: &DeletionRef) -> R<bool> {
         Ok(!self.rows.contains(&CaseRef(d.hash)))
+    }
+    fn keep_deletion_list(&mut self, copies: &[&[u8]]) -> R<()> {
+        self.keep(copies)
+    }
+    fn deletion_list_ends_at(&self, head: &LogWitness) -> R<bool> {
+        Ok(self.running == Some(*head))
     }
 }
 
@@ -672,10 +707,12 @@ pub struct Attempt {
     pub t0: Option<Day>,
     pub approvals: Vec<Override>,
     pub witness: Option<LogWitness>,
+    pub witness_after: Option<u64>,
     pub other_logs: Vec<Vec<u8>>,
     pub holds: Holds,
     pub plan: CorePlan,
     pub replica: Option<Vec<u8>>,
+    pub deletion_witness: Option<LogWitness>,
 }
 
 impl Attempt {
@@ -687,6 +724,7 @@ impl Attempt {
             t0: None,
             approvals: Vec::new(),
             witness: Some(site.witness()),
+            witness_after: lab.anchors.0.next_seq.checked_sub(1),
             other_logs: Vec::new(),
             holds: holds(today, &[]),
             plan: CorePlan {
@@ -695,6 +733,7 @@ impl Attempt {
                 wal: WalPlan::None,
             },
             replica: Some(sign_list(&site.deleted)),
+            deletion_witness: Some(witness(&site.deleted)),
         }
     }
     pub fn engine<'a>(&'a self, store: &'a MemStore) -> Result<RestoreEngine<'a>> {
@@ -722,6 +761,7 @@ impl Attempt {
             erasure_log: &ListVerifier,
             other_erasure_logs: &self.other_logs,
             erasure_witness: self.witness,
+            erasure_witness_after_anchor: self.witness_after,
             holds: &self.holds,
         };
         let e = self.engine(store)?;
@@ -736,6 +776,7 @@ impl Attempt {
             keys: &keys,
             deletion_list: &ListVerifier,
             core_replica: self.replica.as_deref(),
+            deletion_witness: self.deletion_witness,
         };
         let e = self.engine(store)?;
         e.restore_intake(s, &inputs, t, &mut Audit::default())

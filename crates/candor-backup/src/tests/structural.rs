@@ -160,3 +160,48 @@ fn rt0_secrets_online() {
     off.anchor(DAY);
     assert!(off.rt0(DAY).findings.contains(&Finding::SecretsOnline(id)));
 }
+
+/// 19 §7: anchors must be there, and locked, for the whole anchor retention.
+#[test]
+fn rt0_anchor_loss_and_short_anchor_locks() {
+    let (lab, n) = fortnight();
+    let mut anchors: Vec<(Day, String)> = lab
+        .store
+        .objects
+        .iter()
+        .filter(|(k, _)| k.starts_with("anchor/"))
+        .map(|(k, v)| (v[0].lock.unwrap().retain_until, k.clone()))
+        .collect();
+    anchors.sort();
+    let name = |i: usize| ObjectName::parse(&anchors[i].1).unwrap();
+    let lock = |until: Day| {
+        let mut lab = lab.clone();
+        let v = lab.store.objects.get_mut(&anchors[4].1).unwrap();
+        v[0].lock.as_mut().unwrap().retain_until = until;
+        lab.rt0(TODAY).findings
+    };
+    let end = anchors[4].0;
+    assert_eq!(lock(end), []);
+    for short in [TODAY, Day(end.0 - 1)] {
+        assert_eq!(lock(short), [Finding::RetentionTooShort(name(4))]);
+    }
+    assert_eq!(lock(Day(end.0 + 1)), [Finding::RetentionTooLong(name(4))]);
+
+    // The three oldest anchors disappear together with everything they list.
+    let mut cut = lab.clone();
+    for i in 0..3 {
+        cut.store.objects.remove(&anchors[i].1).unwrap();
+        for id in [n[i].core, n[i].vault, n[i].log, n[i].intake] {
+            cut.store.remove_set(id);
+        }
+    }
+    let f = cut.rt0(TODAY).findings;
+    assert!(f.contains(&Finding::MissingAnchors { oldest: 3 }));
+    // Seven years later the same state is normal expiry.
+    let gone = |today| {
+        let f = cut.rt0(today).findings;
+        f.contains(&Finding::MissingAnchors { oldest: 3 })
+    };
+    assert!(gone(Day(anchors[2].0.0)));
+    assert!(!gone(Day(anchors[2].0.0 + 1)));
+}

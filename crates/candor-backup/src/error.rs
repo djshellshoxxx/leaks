@@ -64,8 +64,11 @@ pub enum Refusal {
     WrongSetType,
     /// The set is wrapped to the wrong class of backup key.
     WrongKeyClass,
-    /// The set was created on or after the declared compromise day.
+    /// The anchors do not prove that the set was created before the declared compromise
+    /// day.
     AfterCompromise,
+    /// The creation day in the manifest contradicts the anchors.
+    WrongDay,
     /// The set is past its hard retention limit.
     Expired,
     /// No set matches the selection.
@@ -76,7 +79,7 @@ pub enum Refusal {
     ErasureLogUnavailable,
     /// Erasure logs contradict each other or have a gap.
     ErasureLogInconsistent,
-    /// No verifiable intake deletion list.
+    /// No verifiable intake deletion list, or none that reaches the witnessed head.
     DeletionListUnavailable,
     /// Deletion lists contradict each other or have a gap.
     DeletionListInconsistent,
@@ -88,10 +91,14 @@ pub enum Refusal {
     DeletionNotEffective,
     /// After applying the holds a held case is not marked held.
     HoldNotEffective,
+    /// The target did not keep the merged erasure log or deletion list.
+    LogNotKept,
     /// The target already serves data or holds an unknown state.
     TargetNotEmpty,
     /// A restore started on this target and did not finish.
     RestoreIncomplete,
+    /// The store was neither restored nor opened as a first install.
+    NeverOpened,
 }
 
 /// All errors of this crate.

@@ -10,6 +10,7 @@
 )]
 
 mod attacks;
+mod compromise;
 mod format;
 mod insider;
 mod lab;

@@ -24,6 +24,14 @@ pub enum Finding {
     StaleAnchor,
     /// An object under an anchor name is not signed by the anchor key.
     ForgedAnchor,
+    /// The oldest anchor is not number 0 although the one before it must still be
+    /// retained: anchors were removed, and with them the knowledge of the sets they list.
+    /// Assumes daily anchors: if anchors paused, it can also show for as many days as the
+    /// pause lasted, seven years later.
+    MissingAnchors {
+        /// Number of the oldest anchor in the store.
+        oldest: u64,
+    },
     /// An anchored set that should still be retained is not in the store.
     MissingSet {
         /// Chain.
@@ -118,6 +126,14 @@ impl StructuralCheck<'_> {
             .is_none_or(|(_, d)| self.is_older(d, MAX_AGE_DAYS))
         {
             out.push(Finding::StaleAnchor);
+        }
+        // The predecessor of the oldest anchor is at least a day older than it, see
+        // `AnchorLog::load`.
+        if let Some((oldest, day)) = catalog.anchors.oldest
+            && oldest > 0
+            && self.today.0 < day.0.saturating_add(self.retention.anchor_days())
+        {
+            out.push(Finding::MissingAnchors { oldest });
         }
         out.extend(catalog.anchors.forged.iter().map(|_| Finding::ForgedAnchor));
         out.extend(
@@ -276,13 +292,9 @@ impl StructuralCheck<'_> {
     }
 
     fn anchor_locks(&self, catalog: &Catalog, out: &mut Vec<Finding>) {
-        for (name, o) in &catalog.objects {
-            let ObjectName::Anchor(id) = name else {
-                continue;
-            };
-            if !catalog.anchors.forged.contains(id) && !o.lock.is_some_and(|l| l.compliance) {
-                out.push(Finding::RetentionTooShort(*name));
-            }
+        for (id, day) in &catalog.anchors.days {
+            let until = Day(day.0.saturating_add(self.retention.anchor_days()));
+            self.lock(catalog, &ObjectName::Anchor(*id), until, until, out);
         }
     }
 }

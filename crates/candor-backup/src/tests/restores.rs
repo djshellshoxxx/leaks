@@ -462,7 +462,14 @@ fn rt3_secrets() {
         let mut c = Collect::default();
         let keys = backup_key(KeyClass::Secrets).1;
         let r = e
-            .restore_secrets(ProducerRole::Core, Select::Latest, hostile, &keys, &mut c)
+            .restore_secrets(
+                ProducerRole::Core,
+                Select::Latest,
+                hostile,
+                &keys,
+                &mut c,
+                &mut Audit::default(),
+            )
             .unwrap();
         (r.onion_keys_withheld, c.0)
     };
@@ -484,6 +491,7 @@ fn rt3_secrets() {
         false,
         &data,
         &mut Collect::default(),
+        &mut Audit::default(),
     );
     assert_eq!(r.err(), Some(Refusal::WrongKeyClass.into()));
 }
@@ -508,6 +516,200 @@ fn config_restore_and_empty_witness() {
     let e = a.engine(&lab.store).unwrap();
     let mut c = Collect::default();
     let keys = backup_key(KeyClass::Data).1;
-    assert_eq!(e.restore_config(Select::Latest, &keys, &mut c), Ok(id));
+    let mut audit = Audit::default();
+    let r = e.restore_config(Select::Latest, &keys, &mut c, &mut audit);
+    assert_eq!(r, Ok(id));
+    assert_eq!(audit.events[0].scope, RestoreScope::Config);
     assert_eq!(c.0[0].1, b"x = 1");
+}
+
+/// A witness older than the lost newest BS-ERASELOG proves nothing about that set: the
+/// erasures of the last night would come back unnoticed.
+#[test]
+fn lagging_witness_does_not_hide_a_lost_erasure_log() {
+    let (mut lab, mut s, _) = erased_after_backup();
+    let old = s.witness();
+    s.erase(3);
+    let newest = lab.night(at(2), 3, &s);
+    let mut a = Attempt::new(&lab, &s, at(2));
+    a.witness = Some(old);
+    a.witness_after = Some(1);
+    // The stored log is longer than the witnessed one: fine.
+    let r = a.core(&lab.store, &mut Target::new()).unwrap();
+    assert_eq!((r.erasures_applied, r.overrides.len()), (2, 0));
+    let mut damaged = lab.clone();
+    damaged.store.body(ObjectName::Header(newest.log))[20] ^= 1;
+    lab.store.remove_set(newest.log);
+    let why = Some(Refusal::ErasureLogUnavailable.into());
+    for store in [&lab.store, &damaged.store] {
+        for after in [Some(1), None] {
+            let mut b = a.clone();
+            b.witness_after = after;
+            let mut t = Target::new();
+            assert_eq!(b.core(store, &mut t).err(), why);
+            assert_eq!(t.ops, 0);
+            b.approvals = vec![Override::IncompleteErasureLog];
+            let r = b.core(store, &mut t).unwrap();
+            assert_eq!(r.overrides, [Override::IncompleteErasureLog]);
+        }
+    }
+    // A witness of another history is not a matter of approval.
+    a.witness = Some(witness(&[[9; 32]]));
+    a.approvals = vec![Override::IncompleteErasureLog];
+    let fork = Some(Refusal::ErasureLogInconsistent.into());
+    assert_eq!(a.core(&lab.store, &mut Target::new()).err(), fork);
+}
+
+/// ST-174: a replica cut between two entries, or an old one, verifies entry by entry.
+#[test]
+fn deletion_list_cut_at_an_entry_boundary() {
+    let (mut lab, mut s) = (Lab::new(), site());
+    lab.night(DAY, 1, &s);
+    s.delete_account(11);
+    s.delete_account(12);
+    let a = Attempt::new(&lab, &s, at(1));
+    let full = sign_list(&s.deleted);
+    let why = Some(Refusal::DeletionListUnavailable.into());
+    for cut in [1, 2] {
+        let mut b = a.clone();
+        b.replica = Some(full[..full.len() - cut * 96].to_vec());
+        let mut t = Target::new();
+        assert_eq!(b.intake(&lab.store, &mut t).err(), why);
+        assert_eq!(t.ops, 0);
+        b.approvals = vec![Override::IncompleteDeletionList];
+        let r = b.intake(&lab.store, &mut t).unwrap();
+        assert_eq!(r.deletions_missing, Some(cut as u64));
+        assert_eq!(r.overrides, [Override::IncompleteDeletionList]);
+        // Nobody could tell without a witness, so two people must accept that.
+        b.approvals.clear();
+        b.deletion_witness = None;
+        assert_eq!(b.intake(&lab.store, &mut Target::new()).err(), why);
+        b.approvals = vec![Override::UnwitnessedDeletionList];
+        let r = b.intake(&lab.store, &mut Target::new()).unwrap();
+        assert_eq!(r.deletions_missing, None);
+        assert_eq!(r.overrides, [Override::UnwitnessedDeletionList]);
+    }
+    let r = a.intake(&lab.store, &mut Target::new()).unwrap();
+    assert_eq!((r.deletions_applied, r.deletions_missing), (2, Some(0)));
+}
+
+/// A hold list as old as the backup does not know the holds placed since then.
+#[test]
+fn old_hold_list_stops_disposal() {
+    let (lab, s, n) = erased_after_backup();
+    let mut a = Attempt::new(&lab, &s, at(10));
+    a.plan.core = Select::Exact(n[0].core);
+    for (day, frozen) in [(0, true), (9, true), (10, false), (11, true)] {
+        a.holds = holds(at(day), &[1]);
+        let mut t = Target::new();
+        let r = a.core(&lab.store, &mut t).unwrap();
+        assert_eq!((r.disposition_frozen, t.frozen), (frozen, frozen));
+        assert_eq!(r.holds_as_of, Some(at(day)));
+        assert!(t.holds.contains(&case(1)));
+    }
+}
+
+/// The restored store continues the joined log, not the older one from the set.
+#[test]
+fn target_keeps_the_joined_logs() {
+    let (mut lab, mut s) = (Lab::new(), site());
+    s.erase(2);
+    lab.night(DAY, 1, &s);
+    s.erase(3);
+    s.delete_account(12);
+    let mut a = Attempt::new(&lab, &s, at(1));
+    a.other_logs = vec![sign_list(&s.erased)];
+    let (mut core, mut intake) = (Target::new(), Target::new());
+    a.core(&lab.store, &mut core).unwrap();
+    a.intake(&lab.store, &mut intake).unwrap();
+    assert_eq!(core.running, Some(s.witness()));
+    assert_eq!(intake.running, Some(witness(&s.deleted)));
+    let why = Some(Refusal::LogNotKept.into());
+    let mut t = Target::new();
+    t.ignore_log = true;
+    assert_eq!(a.core(&lab.store, &mut t).err(), why);
+    assert!(serving_permit(&t).is_err());
+    let mut t = Target::new();
+    t.ignore_log = true;
+    assert_eq!(a.intake(&lab.store, &mut t).err(), why);
+    assert!(serving_permit(&t).is_err());
+}
+
+/// BAK-036: a store that was never restored opens only as an approved first install.
+#[test]
+fn unrestored_store_needs_a_first_install() {
+    let scope = RestoreScope::Intake;
+    let good = approve(Override::FirstInstall(scope));
+    let mut t = Target::new();
+    let never = Some(Refusal::NeverOpened.into());
+    assert_eq!(serving_permit(&t).err(), never);
+    let mut audit = Audit::default();
+    for bad in [
+        Override::FirstInstall(RestoreScope::Core),
+        Override::NoDeletionListReplica,
+    ] {
+        let r = first_install(scope, &mut t, &approve(bad), &mut audit);
+        assert_eq!(r.err(), never);
+    }
+    audit.broken = true;
+    assert!(first_install(scope, &mut t, &good, &mut audit).is_err());
+    assert!(serving_permit(&t).is_err());
+    audit.broken = false;
+    first_install(scope, &mut t, &good, &mut audit).unwrap();
+    assert!(serving_permit(&t).is_ok());
+    assert_eq!(audit.events.len(), 1);
+    assert_eq!(audit.events[0].overrides, [Override::FirstInstall(scope)]);
+    // Neither a second time nor over data or an interrupted restore.
+    let mut data = Target::new();
+    data.rows.insert(case(1));
+    let mut half = Target::new();
+    half.marker = Marker::InProgress;
+    for mut t in [t, data, half] {
+        let r = first_install(scope, &mut t, &good, &mut audit);
+        assert_eq!(r.err(), Some(Refusal::TargetNotEmpty.into()));
+    }
+}
+
+/// 19 §11: no audit event, no secret; overrides are recorded.
+#[test]
+fn secrets_and_config_are_audited() {
+    let mut lab = Lab::on(StoreTier::Offline);
+    let key = vec![(meta(ItemKind::OnionKey, "source", 1), vec![0xaa; 64])];
+    lab.anchor(DAY);
+    let id = lab.backup(SetType::Secrets, DAY, 1, &key);
+    let conf = vec![(meta(ItemKind::ConfigFile, "a.toml", 1), vec![1])];
+    lab.backup(SetType::Config, DAY, 1, &conf);
+    lab.anchor(DAY);
+    let tail = lab.backup(SetType::Secrets, DAY, 2, &key);
+    let mut a = Attempt::new(&lab, &site(), DAY);
+    a.approvals = vec![Override::UnanchoredSet(tail)];
+    let e = a.engine(&lab.store).unwrap();
+    let keys = backup_key(KeyClass::Secrets).1;
+    let role = ProducerRole::Core;
+    let run = |s, audit: &mut Audit| {
+        let mut c = Collect::default();
+        let r = e.restore_secrets(role, s, false, &keys, &mut c, audit);
+        (r, c.0.len())
+    };
+    let mut audit = Audit {
+        broken: true,
+        ..Audit::default()
+    };
+    let (r, items) = run(Select::Exact(id), &mut audit);
+    assert!(r.is_err());
+    assert_eq!(items, 0, "no key leaves without an event");
+    let mut c = Collect::default();
+    let data = backup_key(KeyClass::Data).1;
+    let r = e.restore_config(Select::Latest, &data, &mut c, &mut audit);
+    assert!(r.is_err() && c.0.is_empty());
+    audit.broken = false;
+    let (r, items) = run(Select::Latest, &mut audit);
+    assert_eq!(items, 1);
+    assert_eq!(r.unwrap().overrides, [Override::UnanchoredSet(tail)]);
+    let ev = &audit.events[0];
+    assert_eq!(
+        (ev.scope, ev.set),
+        (RestoreScope::Secrets(role), Some(tail))
+    );
+    assert_eq!(ev.overrides, [Override::UnanchoredSet(tail)]);
 }

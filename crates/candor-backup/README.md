@@ -29,29 +29,47 @@ set/<random id>/manifest.sig     signed commit record, written last
 anchor/<random id>               signed anchor
 ```
 
-A set without `manifest.sig` does not exist for a reader. The store sees the size class, the
-key class, an opaque chain id with a sequence number, and the retention date. It does not see
-the set type, the creation day or which segments are padding.
+A set without `manifest.sig` does not exist for a reader. The store sees the time of every
+upload, the size class, the key class, an opaque but stable chain id with a sequence number,
+and the retention date. Retention is a fixed number of days per type, so whoever runs the
+store can derive the creation day and, with the rhythm and size of a chain, the set type. The
+format hides which segments are padding, the exact size, and everything inside.
 
 ## What a restore refuses
 
-Bad or unpinned signature; missing, truncated, swapped or replayed object; broken or forked
-chain; a set that differs from its anchor; an anchor sequence older than the witnessed head;
-a set dated on or after the compromise day; a vault set older than 14 days; an erasure log or
-deletion list that is missing, unverifiable, contradictory or shorter than witnessed; a
-target that already holds data. "Latest" never falls back silently to an older set.
+- Bad or unpinned signature; missing, truncated, swapped or replayed object; broken or forked
+  chain; a set that differs from its anchor; an anchor sequence older than the witnessed head.
+- A manifest day that contradicts the anchors before and after the set. One day of slack
+  covers a set begun before midnight. Before the oldest retained anchor nothing is known.
+- After a declared compromise: every set that the anchors do not prove to be older than that
+  day, whatever its manifest says. A set anchored on the compromise day or not yet anchored
+  counts as newer. WAL from then on is left out and counted in the report.
+- A vault set older than 14 days.
+- An erasure log that is missing, unverifiable, contradictory or shorter than witnessed. Also
+  if the newest BS-ERASELOG set cannot be read, unless the witness is known to be newer than
+  that set (`erasure_witness_after_anchor`).
+- A deletion list that is missing, unverifiable, contradictory or shorter than witnessed. Its
+  entries are signed one by one, so only the witness shows a list cut between two entries.
+- A target that already holds data, or that did not keep the joined log or list.
+
+"Latest" never falls back silently to an older set.
 
 Overrides exist only as `DualApproval` values for one named deviation each, and are listed in
 the report and the audit event. There is no override for a missing erasure log, a failed
 signature or an expired vault set.
 
 The target stays marked `InProgress` from the first write until every erasure, deletion and
-hold was applied and read back and the audit event was written. `serving_permit` refuses in between, also after a
-crash. A second run discards the partial data and starts again.
+hold was applied and read back and the audit event was written. `serving_permit` refuses in
+between, also after a crash. A second run discards the partial data and starts again. A store
+that was never restored is refused too: a new site opens it once with `first_install`, which
+needs dual approval, because a rebuilt host looks the same.
+
+Secrets and configuration have no gate; their audit event is written before the first item is
+handed out.
 
 Legal holds are never kept by longer backup retention. The engine applies the current holds
-from outside the set. If they are unknown or older than the set, it stops automatic disposal
-until a person has confirmed them. An erased case stays erased even if a hold names it.
+from outside the set. If they are unknown or not of the day of the restore, it stops automatic
+disposal until a person has confirmed them; the report names the day of the list. An erased case stays erased even if a hold names it.
 
 ## Integration contracts
 
@@ -62,6 +80,11 @@ until a person has confirmed them. An erased case stays erased even if a hold na
   call `forget_anchored`.
 - `LogVerifier`: implemented over the formats of candor-ekv and candor-intake-store. It must
   check signature, chain and order.
+- `keep_erasure_log`, `keep_deletion_list`: the target joins the signed copies, stores the
+  result as its running log and appends to it. If it went on with the older log from the set,
+  the next restore would miss erasures or see two histories.
+- Log witnesses come from a cosigned audit checkpoint, never from the backup store or from the
+  copy they are meant to check.
 - `CoreTarget`, `IntakeTarget`: `is_erased` and `is_deleted` must read the store and not
   repeat the request. Every service calls `serving_permit` before it serves. The intake
   target keeps the higher key-directory high-water mark.
@@ -88,8 +111,11 @@ until a person has confirmed them. An erased case stays erased even if a hold na
 - A thief of a backup set who also has the backup private key reads the server metadata in
   it. Report content stays encrypted to recipient keys.
 - Without a witness outside the store, a rollback of the whole store cannot be detected.
-- Whoever holds a producer key can sign new sets until the next anchor; choosing the
-  compromise day remains a human decision.
+- Whoever holds a producer key can sign new sets. The anchors date them only if the anchor key
+  was not stolen as well: with both keys new sets can be dated back to the last honest anchor.
+  Choosing the compromise day remains a human decision.
+- A witness that is itself old does not show a deletion list that ends just as early. Deletions
+  after the last import slot are lost with the intake (19 §11 DR-P1).
 - Sizes hide growth only within about 25 percent.
 - Not included: S3 adapter, database, vault and audit adapters, IRK share handling, WAL
   staging, scheduling, T2 rotation, `candorctl` commands, the drill sandbox (RT-1, RT-2, RT-4,

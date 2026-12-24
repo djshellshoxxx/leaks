@@ -91,23 +91,30 @@ pub(crate) enum LogName {
     Deletion,
 }
 
+impl LogName {
+    fn inconsistent(self) -> Refusal {
+        match self {
+            Self::Erasure => Refusal::ErasureLogInconsistent,
+            Self::Deletion => Refusal::DeletionListInconsistent,
+        }
+    }
+}
+
 /// Several copies of one list joined into one.
 #[derive(Debug, Clone)]
 pub(crate) struct MergedLog<T> {
+    name: LogName,
+    first: u64,
     entries: BTreeMap<u64, LogEntry<T>>,
     pruned_through: Option<Day>,
 }
 
 impl<T: Copy + PartialEq> MergedLog<T> {
     pub(crate) fn merge(name: LogName, copies: Vec<VerifiedLog<T>>) -> Result<Self> {
-        let inconsistent = || -> Error {
-            match name {
-                LogName::Erasure => Refusal::ErasureLogInconsistent,
-                LogName::Deletion => Refusal::DeletionListInconsistent,
-            }
-            .into()
-        };
+        let inconsistent = || Error::from(name.inconsistent());
         let mut me = Self {
+            name,
+            first: 0,
             entries: BTreeMap::new(),
             pruned_through: None,
         };
@@ -132,6 +139,7 @@ impl<T: Copy + PartialEq> MergedLog<T> {
         {
             return Err(inconsistent());
         }
+        me.first = first;
         if first > 0 {
             if pruned.is_none() {
                 return Err(inconsistent());
@@ -146,6 +154,43 @@ impl<T: Copy + PartialEq> MergedLog<T> {
         match w.entries.checked_sub(1) {
             None => true,
             Some(last) => self.entries.get(&last).is_some_and(|e| e.hash == w.head),
+        }
+    }
+
+    /// Like [`Self::reaches`], but another entry at the witnessed position is a second
+    /// history and not a shorter list: no approval can repair that.
+    pub(crate) fn check(&self, w: &LogWitness) -> Result<bool> {
+        let reached = self.reaches(w);
+        let known = w
+            .entries
+            .checked_sub(1)
+            .map(|l| self.entries.contains_key(&l));
+        if !reached && known == Some(true) {
+            return Err(self.name.inconsistent().into());
+        }
+        Ok(reached)
+    }
+
+    /// Number of entries ever written, as far as the joined list knows.
+    pub(crate) fn end(&self) -> u64 {
+        let last = self.entries.last_key_value();
+        last.map_or(self.first, |(i, _)| i.saturating_add(1))
+    }
+
+    /// Length and head of the joined list; `None` if every entry was pruned, because the
+    /// head hash is then not known here.
+    pub(crate) fn head(&self) -> Option<LogWitness> {
+        let entries = self.end();
+        match self.entries.last_key_value() {
+            Some((_, e)) => Some(LogWitness {
+                entries,
+                head: e.hash,
+            }),
+            None if entries == 0 => Some(LogWitness {
+                entries,
+                head: [0; 32],
+            }),
+            None => None,
         }
     }
 
@@ -208,6 +253,24 @@ mod tests {
         }));
         let m = MergedLog::merge(LogName::Erasure, vec![log(1, &[2, 3]), log(0, &[1, 2])]);
         assert_eq!(m.unwrap().items(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn end_of_the_joined_list() {
+        let w = |entries, h| LogWitness {
+            entries,
+            head: [h; 32],
+        };
+        let m = MergedLog::merge(LogName::Erasure, vec![log(4, &[5, 6])]).unwrap();
+        assert_eq!((m.end(), m.head()), (6, Some(w(6, 6))));
+        assert_eq!(m.check(&w(6, 6)), Ok(true));
+        assert_eq!(m.check(&w(7, 7)), Ok(false), "shorter than witnessed");
+        let fork = Err(Refusal::ErasureLogInconsistent.into());
+        assert_eq!(m.check(&w(6, 9)), fork, "another history");
+        let m = MergedLog::merge(LogName::Erasure, vec![log(0, &[])]).unwrap();
+        assert_eq!(m.head(), Some(w(0, 0)));
+        let m = MergedLog::merge(LogName::Erasure, vec![log(4, &[])]).unwrap();
+        assert_eq!((m.end(), m.head()), (4, None), "everything pruned");
     }
 
     #[test]

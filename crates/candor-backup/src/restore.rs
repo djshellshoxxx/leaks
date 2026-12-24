@@ -8,7 +8,7 @@
 //! 2. durably mark the target `InProgress`;
 //! 3. import into the target;
 //! 4. apply the erasure log (core) or the merged deletion list (intake), then ask the
-//!    target whether every entry really is gone;
+//!    target whether every entry really is gone, and have it keep the joined list;
 //! 5. apply the legal holds;
 //! 6. write the audit event;
 //! 7. mark the target `Released` and hand out the [`ServingPermit`].
@@ -16,11 +16,16 @@
 //! A crash or an error after step 2 leaves the marker in place: [`serving_permit`]
 //! refuses, and the next restore discards the partial data and starts again.
 
+mod gate;
+mod sinks;
+
+pub use gate::{ServingPermit, first_install, serving_permit};
+
 use crate::anchor::AnchorFloor;
 use crate::catalog::{Catalog, Coverage};
 use crate::error::{Error, Refusal, Result, SourceError};
-use crate::frame::{ItemMeta, ItemSink};
-use crate::ids::{Day, RunId, SetId};
+use crate::frame::ItemSink;
+use crate::ids::{ChainId, Day, RunId, SetId};
 use crate::link::SetLink;
 use crate::logs::{CaseRef, DeletionRef, LogName, LogVerifier, LogWitness, MergedLog};
 use crate::open::OpenSet;
@@ -29,12 +34,14 @@ use crate::policy::{DELETION_LIST_TABLES, ERASURE_MAX_DAYS, ItemKind, ProducerRo
 use crate::recipient::DekUnwrapper;
 use crate::store::ReadOnlyStore;
 use crate::trust::{PinnedChain, TrustStore};
+use sinks::{LogCapture, Withhold};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-/// Largest erasure log or deletion list held in memory.
-const MAX_LOG_LEN: usize = 256 * 1024 * 1024;
+/// Days by which a manifest may be older than the anchor before it: a set started before
+/// midnight can be committed after that anchor was signed.
+const ANCHOR_SLACK_DAYS: u32 = 1;
 
 type TargetResult<T> = core::result::Result<T, SourceError>;
 
@@ -74,6 +81,12 @@ pub trait CoreTarget: RestoreTarget {
     fn erase_cases(&mut self, cases: &[CaseRef]) -> TargetResult<()>;
     /// No key, wrap, row or blob of the case is left.
     fn is_erased(&self, case: &CaseRef) -> TargetResult<bool>;
+    /// Make the joined erasure log the running log of the vault. `copies` are signed and
+    /// verified; together they hold every known entry, and no single one needs to. New
+    /// entries continue this log, otherwise the next restore misses erasures.
+    fn keep_erasure_log(&mut self, copies: &[&[u8]]) -> TargetResult<()>;
+    /// The running erasure log, read back, ends exactly here.
+    fn erasure_log_ends_at(&self, head: &LogWitness) -> TargetResult<bool>;
     /// Put cases on legal hold. Existing holds stay.
     fn apply_holds(&mut self, cases: &[CaseRef]) -> TargetResult<()>;
     /// The case is on legal hold.
@@ -91,6 +104,11 @@ pub trait IntakeTarget: RestoreTarget {
     fn apply_deletions(&mut self, entries: &[DeletionRef]) -> TargetResult<()>;
     /// Nothing the entry refers to is left.
     fn is_deleted(&self, entry: &DeletionRef) -> TargetResult<bool>;
+    /// Make the joined deletion list the running list of the intake (BAK-036); see
+    /// [`CoreTarget::keep_erasure_log`].
+    fn keep_deletion_list(&mut self, copies: &[&[u8]]) -> TargetResult<()>;
+    /// The running deletion list, read back, ends exactly here.
+    fn deletion_list_ends_at(&self, head: &LogWitness) -> TargetResult<bool>;
 }
 
 /// Current legal holds from outside the restored set.
@@ -115,6 +133,10 @@ pub enum RestoreScope {
     Core,
     /// Z-INTAKE.
     Intake,
+    /// BS-SECRETS of one host.
+    Secrets(ProducerRole),
+    /// BS-CONFIG.
+    Config,
 }
 
 /// Content of the `backup.restore_performed` audit event (20 AUD-018).
@@ -122,8 +144,8 @@ pub enum RestoreScope {
 pub struct RestoreEvent {
     /// Scope.
     pub scope: RestoreScope,
-    /// Main set.
-    pub set: SetId,
+    /// Main set; `None` for a first install.
+    pub set: Option<SetId>,
     /// Always true for a core restore.
     pub erasure_log_applied: bool,
     /// Always true for an intake restore.
@@ -132,40 +154,37 @@ pub struct RestoreEvent {
     pub overrides: Vec<Override>,
 }
 
-/// Audit sink. The restore is not released if the event cannot be written.
+/// Audit sink. A store is not released and no secret is handed out if the event cannot be
+/// written.
 pub trait RestoreAudit {
     /// Append the event durably.
     fn restore_performed(&mut self, event: &RestoreEvent) -> TargetResult<()>;
 }
 
-/// Permission to serve requests from a store. Only this module creates one.
-#[derive(Debug)]
-pub struct ServingPermit(());
-
-/// Start-up gate: every service that serves from a restorable store calls this first.
-pub fn serving_permit(target: &dyn RestoreTarget) -> Result<ServingPermit> {
-    match target.marker()? {
-        Marker::NeverRestored | Marker::Released => Ok(ServingPermit(())),
-        Marker::InProgress => Err(Refusal::RestoreIncomplete.into()),
-    }
-}
-
 /// A deviation from the default that needs two approvers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Override {
-    /// Use this set although it was created on or after the compromise day (DR-005,
-    /// DR-012).
+    /// Use this set although the anchors do not prove that it was created before the
+    /// compromise day (DR-005, DR-012).
     PostCompromiseSet(SetId),
     /// Use this set although no anchor covers it yet.
     UnanchoredSet(SetId),
     /// No witness for the newest anchor is available.
     UnwitnessedAnchors,
-    /// The newest erasure log, or the part up to the witnessed head, is lost.
+    /// The newest erasure log set, or the part up to the witnessed head, is lost.
     IncompleteErasureLog,
     /// No witness for the erasure log is available.
     UnwitnessedErasureLog,
-    /// The Z-CORE replica of the deletion list is lost.
+    /// The Z-CORE replica of the deletion list is lost. Entries after the backup are then
+    /// lost too; [`IntakeReport::deletions_missing`] tells how many are known.
     NoDeletionListReplica,
+    /// The Z-CORE replica does not reach the witnessed head.
+    IncompleteDeletionList,
+    /// No witness for the deletion list is available, so a shortened replica would not be
+    /// noticed.
+    UnwitnessedDeletionList,
+    /// Open an empty store without a restore, on a new site only ([`first_install`]).
+    FirstInstall(RestoreScope),
 }
 
 /// Identity of an approver.
@@ -194,7 +213,8 @@ impl DualApproval {
 pub enum Select {
     /// The newest set of the chain. Fails if it is missing or damaged.
     Latest,
-    /// The newest set created before the declared compromise day.
+    /// The newest set that the anchors prove to be older than the declared compromise day.
+    /// The day in the manifest is no proof: a stolen producer key can sign any day.
     LatestBeforeCompromise,
     /// This set.
     Exact(SetId),
@@ -260,6 +280,10 @@ pub struct CoreInputs<'a> {
     pub other_erasure_logs: &'a [Vec<u8>],
     /// Witnessed length and head of the erasure log.
     pub erasure_witness: Option<LogWitness>,
+    /// Number of the newest backup anchor that the witnessed checkpoint already contains,
+    /// so that the witness is known to be newer than the sets of that anchor. `None` if
+    /// unknown. Needed only when a newer BS-ERASELOG set is missing or damaged.
+    pub erasure_witness_after_anchor: Option<u64>,
     /// Current legal holds.
     pub holds: &'a dyn HoldSource,
 }
@@ -285,6 +309,9 @@ pub struct CoreReport {
     pub wal_bundles: usize,
     /// Newer WAL bundles were left out because of a gap.
     pub wal_cut: bool,
+    /// WAL bundles left out because the anchors do not prove them older than the
+    /// compromise day.
+    pub wal_after_compromise: usize,
     /// Entries of the erasure log applied.
     pub erasures_applied: usize,
     /// Cases for the Desk re-wrap (19 §11.2). Never contains an erased case.
@@ -293,8 +320,10 @@ pub struct CoreReport {
     pub holds_applied: usize,
     /// Held cases that the erasure log lists as erased; they stay erased and need review.
     pub held_but_erased: usize,
-    /// Automatic disposal is stopped because the current holds are unknown or older than
-    /// the restored set.
+    /// Day of the hold list, if one was available.
+    pub holds_as_of: Option<Day>,
+    /// Automatic disposal is stopped because the hold list is not of today: a hold placed
+    /// after it would be unknown.
     pub disposition_frozen: bool,
     /// Overrides used.
     pub overrides: Vec<Override>,
@@ -309,6 +338,9 @@ pub struct IntakeInputs<'a> {
     pub deletion_list: &'a dyn LogVerifier<DeletionRef>,
     /// Newest replica held by Z-CORE (BAK-036).
     pub core_replica: Option<&'a [u8]>,
+    /// Witnessed length and head of the deletion list. The entries are signed one by one
+    /// (04 §18.6), so a replica cut between two entries verifies; only this shows it.
+    pub deletion_witness: Option<LogWitness>,
 }
 
 impl core::fmt::Debug for IntakeInputs<'_> {
@@ -324,17 +356,41 @@ pub struct IntakeReport {
     pub set: SetId,
     /// Entries of the merged deletion list applied.
     pub deletions_applied: usize,
+    /// Witnessed entries that no available copy holds. `None` without a witness.
+    pub deletions_missing: Option<u64>,
     /// Overrides used.
     pub overrides: Vec<Override>,
 }
 
 /// Outcome of a secrets restore.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretsReport {
     /// BS-SECRETS used.
     pub set: SetId,
     /// Onion keys that were withheld because the restore follows a hostile compromise.
     pub onion_keys_withheld: usize,
+    /// Overrides used.
+    pub overrides: Vec<Override>,
+}
+
+/// A joined log and the signed copies it came from.
+struct SignedLog<T> {
+    log: MergedLog<T>,
+    copies: Vec<Zeroizing<Vec<u8>>>,
+}
+
+impl<T> SignedLog<T> {
+    fn copies(&self) -> Vec<&[u8]> {
+        self.copies.iter().map(|c| c.as_slice()).collect()
+    }
+}
+
+/// WAL bundles to replay.
+#[derive(Default)]
+struct WalBundles {
+    sets: Vec<OpenSet>,
+    cut: bool,
+    after_compromise: usize,
 }
 
 /// Restore engine over one verified store.
@@ -408,24 +464,44 @@ impl<'a> RestoreEngine<'a> {
         OpenSet::open(self.store.0, self.geometry, pinned, link, keys)
     }
 
-    fn is_post_compromise(&self, day: Day) -> bool {
-        self.env.compromised_since.is_some_and(|t0| day >= t0)
+    /// The anchors do not prove that the set at this position was created before the
+    /// compromise day. Its manifest is not asked, whoever stole the producer key wrote it.
+    fn maybe_after_compromise(&self, chain: ChainId, seq: u64) -> bool {
+        let Some(t0) = self.env.compromised_since else {
+            return false;
+        };
+        let latest = self.catalog.anchored_at(chain, seq);
+        latest.map_or(self.env.today, |a| a.not_after) >= t0
+    }
+
+    /// The day in the manifest must fit the anchors around the set.
+    fn check_day(&self, s: &OpenSet) -> Result<()> {
+        let day = Day(s.manifest.created_epoch_day);
+        if day > self.env.today {
+            return Err(Error::Policy("set is dated in the future"));
+        }
+        let (from, to) = match self.catalog.anchored_at(s.link.chain, s.link.seq) {
+            Some(a) => (a.start_proven.then_some(a.not_before), a.not_after),
+            None => (self.catalog.anchors.newest.map(|(_, d)| d), self.env.today),
+        };
+        if day > to || from.is_some_and(|f| day.0.saturating_add(ANCHOR_SLACK_DAYS) < f.0) {
+            return Err(Refusal::WrongDay.into());
+        }
+        Ok(())
     }
 
     /// Rules for using a set as restore source.
     fn admit(&self, s: &OpenSet, coverage: Coverage) -> Result<()> {
         let id = s.link.set_id;
-        let day = Day(s.manifest.created_epoch_day);
+        self.check_day(s)?;
         if coverage == Coverage::Tail {
             self.require(Override::UnanchoredSet(id), Refusal::NotAnchored)?;
         }
-        if self.is_post_compromise(day) {
+        if self.maybe_after_compromise(s.link.chain, s.link.seq) {
             self.require(Override::PostCompromiseSet(id), Refusal::AfterCompromise)?;
         }
-        if day > self.env.today {
-            return Err(Error::Policy("set is dated in the future"));
-        }
         // DB-036: a vault copy past 14 days is never restored, whatever medium held it.
+        let day = Day(s.manifest.created_epoch_day);
         if s.manifest.set_type == SetType::Erasure && day.plus(ERASURE_MAX_DAYS)? < self.env.today {
             return Err(Refusal::Expired.into());
         }
@@ -455,25 +531,17 @@ impl<'a> RestoreEngine<'a> {
                 (self.open_link(pinned, link, keys)?, c)
             }
             Select::LatestBeforeCompromise => {
-                let t0 = self
-                    .env
-                    .compromised_since
-                    .ok_or(Error::Policy("no compromise day declared"))?;
-                let mut found = None;
-                for (seq, r) in self.catalog.newest_first(chain)? {
-                    // An attacker may have damaged newer sets; the anchors say which of
-                    // them certainly belong to the time after T0.
-                    if self.anchored_after(chain, seq, t0) {
-                        continue;
-                    }
-                    let (link, c) = r?;
-                    let s = self.open_link(pinned, link, keys)?;
-                    if !self.is_post_compromise(Day(s.manifest.created_epoch_day)) {
-                        found = Some((s, c));
-                        break;
-                    }
+                if self.env.compromised_since.is_none() {
+                    return Err(Error::Policy("no compromise day declared"));
                 }
-                found.ok_or(Refusal::NoMatchingSet)?
+                // Sets that may be newer are passed over unread, also damaged ones.
+                let (_, found) = self
+                    .catalog
+                    .newest_first(chain)?
+                    .find(|(seq, _)| !self.maybe_after_compromise(chain, *seq))
+                    .ok_or(Refusal::NoMatchingSet)?;
+                let (link, c) = found?;
+                (self.open_link(pinned, link, keys)?, c)
             }
         };
         self.admit(&set, coverage)?;
@@ -481,29 +549,25 @@ impl<'a> RestoreEngine<'a> {
         Ok((set, run))
     }
 
-    fn anchored_after(&self, chain: crate::ids::ChainId, seq: u64, t0: Day) -> bool {
-        let link = self
-            .catalog
-            .anchors
-            .chains
-            .get(&chain)
-            .and_then(|m| m.get(&seq));
-        link.is_some_and(|a| a.not_before >= t0)
-    }
-
     /// The BS-ERASURE of the same run as the core set.
     fn paired_vault(&self, core_day: Day, run: RunId, keys: &dyn DekUnwrapper) -> Result<OpenSet> {
         let pinned = self.env.trust.for_type(SetType::Erasure)?;
         let chain = pinned.chain;
+        let mut why = Refusal::NoMatchingSet;
         for (seq, r) in self.catalog.newest_first(chain)? {
-            let anchored = self
-                .catalog
-                .anchors
-                .chains
-                .get(&chain)
-                .and_then(|m| m.get(&seq));
+            let anchored = self.catalog.anchored_at(chain, seq);
             if anchored.is_some_and(|a| a.not_after < core_day) {
                 break;
+            }
+            // Whoever knows the run id can sign a second match after the compromise. It
+            // must not hide the real one, so it is read only if it was approved.
+            if self.maybe_after_compromise(chain, seq)
+                && !r
+                    .as_ref()
+                    .is_ok_and(|(link, _)| self.approved(Override::PostCompromiseSet(link.set_id)))
+            {
+                why = Refusal::AfterCompromise;
+                continue;
             }
             let (link, coverage) = match r {
                 Err(Error::Refused(Refusal::MissingSet)) => continue,
@@ -516,54 +580,41 @@ impl<'a> RestoreEngine<'a> {
                 return Ok(s);
             }
         }
-        Err(Refusal::NoMatchingSet.into())
+        Err(why.into())
     }
 
-    /// WAL bundles from the core set on, oldest first, and whether newer ones were cut.
-    fn wal(
-        &self,
-        plan: WalPlan,
-        core_day: Day,
-        keys: &dyn DekUnwrapper,
-    ) -> Result<(Vec<OpenSet>, bool)> {
-        let mut out = Vec::new();
-        let mut cut = false;
+    /// WAL bundles from the core set on, oldest first.
+    fn wal(&self, plan: WalPlan, core_day: Day, keys: &dyn DekUnwrapper) -> Result<WalBundles> {
+        let mut out = WalBundles::default();
         if plan == WalPlan::None {
-            return Ok((out, cut));
+            return Ok(out);
         }
         let pinned = self.env.trust.for_type(SetType::CoreWal)?;
         let chain = pinned.chain;
         for (seq, r) in self.catalog.newest_first(chain)? {
-            let anchored = self
-                .catalog
-                .anchors
-                .chains
-                .get(&chain)
-                .and_then(|m| m.get(&seq));
+            let anchored = self.catalog.anchored_at(chain, seq);
             if anchored.is_some_and(|a| a.not_after < core_day) {
                 break;
             }
+            // DR-P4 step 9: replay up to T0 only. Later bundles are not needed, so it does
+            // not matter whether they are intact.
+            if self.maybe_after_compromise(chain, seq) {
+                out.after_compromise = out.after_compromise.saturating_add(1);
+                continue;
+            }
             let usable = r.and_then(|(link, coverage)| {
                 let s = self.open_link(pinned, link, keys)?;
-                let day = Day(s.manifest.created_epoch_day);
-                if day < core_day {
+                self.check_day(&s)?;
+                if Day(s.manifest.created_epoch_day) < core_day {
                     return Ok(None);
                 }
-                // DR-P4 step 9: replay up to T0 only. Later bundles are not needed, so
-                // they need no approval either.
-                if !self.is_post_compromise(day) {
-                    self.admit(&s, coverage)?;
-                    s.verify(self.store.0)?;
-                }
+                self.admit(&s, coverage)?;
+                s.verify(self.store.0)?;
                 Ok(Some(s))
             });
             match usable {
                 Ok(None) => break,
-                Ok(Some(s)) => {
-                    if !self.is_post_compromise(Day(s.manifest.created_epoch_day)) {
-                        out.push(s);
-                    }
-                }
+                Ok(Some(s)) => out.sets.push(s),
                 Err(Error::Refused(r)) => {
                     if plan == WalPlan::All {
                         return Err(match r {
@@ -572,65 +623,115 @@ impl<'a> RestoreEngine<'a> {
                         });
                     }
                     // Bundles after a gap cannot be replayed.
-                    out.clear();
-                    cut = true;
+                    out.sets.clear();
+                    out.cut = true;
                 }
                 Err(e) => return Err(e),
             }
         }
-        out.reverse();
-        Ok((out, cut))
+        out.sets.reverse();
+        Ok(out)
     }
 
     /// Newest verifiable erasure log, joined from BS-ERASELOG and the other copies.
     ///
     /// Sets newer than the newest anchor or than T0 are accepted here: the log has its own
-    /// signature, and leaving a newer one out could bring an erased case back.
-    fn erasure_log(&self, inputs: &CoreInputs<'_>, since: Day) -> Result<MergedLog<CaseRef>> {
-        let mut copies = Vec::new();
+    /// signature, and leaving a newer one out could bring an erased case back. A set from
+    /// after T0 can carry an old log, though, so the search goes on until a set that is
+    /// proven older was read.
+    fn erasure_log(&self, inputs: &CoreInputs<'_>, since: Day) -> Result<SignedLog<CaseRef>> {
+        let (mut logs, mut copies) = (Vec::new(), Vec::new());
         for bytes in inputs.other_erasure_logs {
             let v = inputs.erasure_log.verify(bytes);
-            copies.push(v.map_err(|_| Refusal::ErasureLogUnavailable)?);
+            logs.push(v.map_err(|_| Refusal::ErasureLogUnavailable)?);
+            copies.push(Zeroizing::new(bytes.clone()));
         }
         let pinned = self.env.trust.for_type(SetType::EraseLog)?;
         let chain = pinned.chain;
-        let mut newest_failed = true;
-        for (i, (_, r)) in self.catalog.newest_first(chain)?.enumerate() {
+        let mut found = false;
+        // Position of the newest set that could not be read.
+        let mut lost: Option<u64> = None;
+        for (seq, r) in self.catalog.newest_first(chain)? {
             let log = r.and_then(|(link, _)| {
                 let set = self.open_link(pinned, link, inputs.keys)?;
                 let mut sink = LogCapture::new(|k, _| k == ItemKind::ErasureLog);
                 set.stream(self.store.0, &mut sink)?;
-                Ok(inputs.erasure_log.verify(&sink.single()?)?)
+                let bytes = sink.single()?;
+                Ok((inputs.erasure_log.verify(&bytes)?, bytes))
             });
             match log {
-                Ok(l) => {
-                    copies.push(l);
-                    newest_failed = i > 0;
-                    break;
+                Ok((l, bytes)) => {
+                    logs.push(l);
+                    copies.push(bytes);
+                    found = true;
+                    if !self.maybe_after_compromise(chain, seq) {
+                        break;
+                    }
                 }
                 Err(Error::Store(e)) => return Err(e.into()),
-                Err(_) => {}
-            }
-        }
-        if copies.is_empty() {
-            return Err(Refusal::ErasureLogUnavailable.into());
-        }
-        let log = MergedLog::merge(LogName::Erasure, copies)?;
-        let refused = Refusal::ErasureLogUnavailable;
-        match inputs.erasure_witness {
-            Some(w) if log.reaches(&w) => {}
-            Some(_) => self.require(Override::IncompleteErasureLog, refused)?,
-            None => {
-                self.require(Override::UnwitnessedErasureLog, refused)?;
-                if newest_failed {
-                    self.require(Override::IncompleteErasureLog, refused)?;
+                Err(_) => {
+                    lost.get_or_insert(seq);
                 }
             }
+        }
+        if logs.is_empty() {
+            return Err(Refusal::ErasureLogUnavailable.into());
+        }
+        let log = MergedLog::merge(LogName::Erasure, logs)?;
+        let refused = Refusal::ErasureLogUnavailable;
+        // The lost set may list erasures that no other copy has. Only a witness that is
+        // certainly newer than that set proves that the joined log is complete.
+        let complete = match inputs.erasure_witness {
+            Some(w) => {
+                let newer_than_lost = lost.is_none_or(|seq| {
+                    let anchor = self.catalog.anchored_at(chain, seq).map(|a| a.anchor);
+                    anchor.is_some_and(|a| {
+                        inputs.erasure_witness_after_anchor.is_some_and(|w| w >= a)
+                    })
+                });
+                log.check(&w)? && newer_than_lost
+            }
+            None => {
+                self.require(Override::UnwitnessedErasureLog, refused)?;
+                found && lost.is_none()
+            }
+        };
+        if !complete {
+            self.require(Override::IncompleteErasureLog, refused)?;
         }
         if !log.covers_since(since) {
             return Err(Refusal::ErasureLogInconsistent.into());
         }
-        Ok(log)
+        Ok(SignedLog { log, copies })
+    }
+
+    /// Verify and join the deletion list of the set and the Z-CORE replica.
+    fn deletion_list(
+        &self,
+        from_set: Zeroizing<Vec<u8>>,
+        inputs: &IntakeInputs<'_>,
+    ) -> Result<(SignedLog<DeletionRef>, Option<u64>)> {
+        let mut copies = vec![from_set];
+        copies.extend(inputs.core_replica.map(|r| Zeroizing::new(r.to_vec())));
+        let refused = Refusal::DeletionListUnavailable;
+        let logs = copies
+            .iter()
+            .map(|c| inputs.deletion_list.verify(c).map_err(|_| refused.into()))
+            .collect::<Result<Vec<_>>>()?;
+        let log = MergedLog::merge(LogName::Deletion, logs)?;
+        let reached = inputs.deletion_witness.map(|w| log.check(&w)).transpose()?;
+        if inputs.core_replica.is_none() {
+            // Implies that entries after the backup are lost.
+            self.require(Override::NoDeletionListReplica, Refusal::ReplicaUnavailable)?;
+        } else if reached.is_none() {
+            self.require(Override::UnwitnessedDeletionList, refused)?;
+        } else if reached == Some(false) {
+            self.require(Override::IncompleteDeletionList, refused)?;
+        }
+        let missing = inputs
+            .deletion_witness
+            .map(|w| w.entries.saturating_sub(log.end()));
+        Ok((SignedLog { log, copies }, missing))
     }
 
     /// Take the target out of service and clear an interrupted restore.
@@ -671,22 +772,23 @@ impl<'a> RestoreEngine<'a> {
             }
             VaultPlan::Lost => (None, false),
         };
-        let (wal, wal_cut) = self.wal(plan.wal, core_day, inputs.keys)?;
+        let wal = self.wal(plan.wal, core_day, inputs.keys)?;
         let oldest = vault.as_ref().map_or(core_day, |v| {
             core_day.min(Day(v.manifest.created_epoch_day))
         });
-        let erased = self.erasure_log(inputs, oldest)?.items();
+        let signed = self.erasure_log(inputs, oldest)?;
+        let erased = signed.log.items();
         let holds = inputs.holds.current().ok();
 
         // Everything verified. From here on the target is quarantined until release.
         Self::quarantine(target)?;
         let (_, declared) = core.stream(store, target)?;
-        for s in vault.iter().chain(&wal) {
+        for s in vault.iter().chain(&wal.sets) {
             s.stream(store, target)?;
         }
         target.finish_import()?;
         // Rows written by replayed WAL make the counts of the dump obsolete.
-        if wal.is_empty() && !target.row_counts_match(&declared)? {
+        if wal.sets.is_empty() && !target.row_counts_match(&declared)? {
             return Err(Error::Malformed("restored row counts"));
         }
 
@@ -696,8 +798,15 @@ impl<'a> RestoreEngine<'a> {
                 return Err(Refusal::ErasureNotEffective.into());
             }
         }
+        target.keep_erasure_log(&signed.copies())?;
+        if let Some(h) = signed.log.head()
+            && !target.erasure_log_ends_at(&h)?
+        {
+            return Err(Refusal::LogNotKept.into());
+        }
 
-        let fresh = holds.as_ref().is_some_and(|h| h.as_of >= core_day);
+        let holds_as_of = holds.as_ref().map(|h| h.as_of);
+        let fresh = holds_as_of == Some(self.env.today);
         let all = holds.map(|h| h.held).unwrap_or_default();
         let gone: std::collections::BTreeSet<&CaseRef> = erased.iter().collect();
         let held: Vec<CaseRef> = all.iter().filter(|c| !gone.contains(c)).copied().collect();
@@ -718,18 +827,20 @@ impl<'a> RestoreEngine<'a> {
             core_day,
             vault: vault.map(|v| v.link.set_id),
             vault_paired,
-            wal_bundles: wal.len(),
-            wal_cut,
+            wal_bundles: wal.sets.len(),
+            wal_cut: wal.cut,
+            wal_after_compromise: wal.after_compromise,
             erasures_applied: erased.len(),
             cases_without_key,
             holds_applied: held.len(),
             held_but_erased: all.len().saturating_sub(held.len()),
+            holds_as_of,
             disposition_frozen: !fresh,
             overrides: self.overrides(),
         };
         audit.restore_performed(&RestoreEvent {
             scope: RestoreScope::Core,
-            set: report.core,
+            set: Some(report.core),
             erasure_log_applied: true,
             intake_deletion_list_applied: false,
             overrides: report.overrides.clone(),
@@ -754,20 +865,11 @@ impl<'a> RestoreEngine<'a> {
         )?;
         let mut capture = LogCapture::new(|_, name| DELETION_LIST_TABLES.contains(&name));
         set.stream(store, &mut capture)?;
-        let verify = |bytes: &[u8]| {
-            let v = inputs.deletion_list.verify(bytes);
-            v.map_err(|_| Error::Refused(Refusal::DeletionListUnavailable))
-        };
-        let mut copies = vec![verify(&capture.single()?)?];
-        match inputs.core_replica {
-            Some(r) => copies.push(verify(r)?),
-            None => self.require(Override::NoDeletionListReplica, Refusal::ReplicaUnavailable)?,
-        }
-        let list = MergedLog::merge(LogName::Deletion, copies)?;
-        if !list.covers_since(Day(set.manifest.created_epoch_day)) {
+        let (signed, deletions_missing) = self.deletion_list(capture.single()?, inputs)?;
+        if !signed.log.covers_since(Day(set.manifest.created_epoch_day)) {
             return Err(Refusal::DeletionListInconsistent.into());
         }
-        let deleted = list.items();
+        let deleted = signed.log.items();
 
         Self::quarantine(target)?;
         set.stream(store, target)?;
@@ -778,14 +880,21 @@ impl<'a> RestoreEngine<'a> {
                 return Err(Refusal::DeletionNotEffective.into());
             }
         }
+        target.keep_deletion_list(&signed.copies())?;
+        if let Some(h) = signed.log.head()
+            && !target.deletion_list_ends_at(&h)?
+        {
+            return Err(Refusal::LogNotKept.into());
+        }
         let report = IntakeReport {
             set: set.link.set_id,
             deletions_applied: deleted.len(),
+            deletions_missing,
             overrides: self.overrides(),
         };
         audit.restore_performed(&RestoreEvent {
             scope: RestoreScope::Intake,
-            set: report.set,
+            set: Some(report.set),
             erasure_log_applied: false,
             intake_deletion_list_applied: true,
             overrides: report.overrides.clone(),
@@ -794,8 +903,26 @@ impl<'a> RestoreEngine<'a> {
         Ok((serving_permit(target)?, report))
     }
 
-    /// Restore the BS-SECRETS of one host. After a hostile compromise the onion keys are withheld: a new
-    /// address must be generated instead (DR-004).
+    /// Audit event of a restore without a service gate, written before the first item
+    /// leaves the engine.
+    fn announce(
+        &self,
+        scope: RestoreScope,
+        set: &OpenSet,
+        audit: &mut dyn RestoreAudit,
+    ) -> Result<()> {
+        audit.restore_performed(&RestoreEvent {
+            scope,
+            set: Some(set.link.set_id),
+            erasure_log_applied: false,
+            intake_deletion_list_applied: false,
+            overrides: self.overrides(),
+        })?;
+        Ok(())
+    }
+
+    /// Restore the BS-SECRETS of one host. After a hostile compromise the onion keys are
+    /// withheld: a new address must be generated instead (DR-004).
     pub fn restore_secrets(
         &self,
         host: ProducerRole,
@@ -803,112 +930,30 @@ impl<'a> RestoreEngine<'a> {
         hostile: bool,
         keys: &dyn DekUnwrapper,
         sink: &mut dyn ItemSink,
+        audit: &mut dyn RestoreAudit,
     ) -> Result<SecretsReport> {
         let (set, _) = self.select(self.env.trust.secrets_of(host)?, select, keys)?;
-        let mut filter = Withhold {
-            sink,
-            hostile: hostile || self.env.compromised_since.is_some(),
-            skipping: false,
-            withheld: 0,
-        };
+        self.announce(RestoreScope::Secrets(host), &set, audit)?;
+        let mut filter = Withhold::new(sink, hostile || self.env.compromised_since.is_some());
         set.stream(self.store.0, &mut filter)?;
         Ok(SecretsReport {
             set: set.link.set_id,
             onion_keys_withheld: filter.withheld,
+            overrides: self.overrides(),
         })
     }
 
-    /// Restore BS-CONFIG (no secrets, no service gate).
+    /// Restore BS-CONFIG (no secrets, no service gate). Overrides are in the audit event.
     pub fn restore_config(
         &self,
         select: Select,
         keys: &dyn DekUnwrapper,
         sink: &mut dyn ItemSink,
+        audit: &mut dyn RestoreAudit,
     ) -> Result<SetId> {
         let (set, _) = self.select(self.env.trust.for_type(SetType::Config)?, select, keys)?;
+        self.announce(RestoreScope::Config, &set, audit)?;
         set.stream(self.store.0, sink)?;
         Ok(set.link.set_id)
-    }
-}
-
-/// Collects the one item that holds a signed list.
-struct LogCapture {
-    wanted: fn(ItemKind, &str) -> bool,
-    on: bool,
-    items: Vec<Zeroizing<Vec<u8>>>,
-}
-
-impl LogCapture {
-    fn new(wanted: fn(ItemKind, &str) -> bool) -> Self {
-        Self {
-            wanted,
-            on: false,
-            items: Vec::new(),
-        }
-    }
-
-    fn single(self) -> Result<Zeroizing<Vec<u8>>> {
-        let [one] = <[_; 1]>::try_from(self.items)
-            .map_err(|_| Error::Malformed("expected exactly one signed list"))?;
-        Ok(one)
-    }
-}
-
-impl ItemSink for LogCapture {
-    fn begin_item(&mut self, meta: &ItemMeta) -> TargetResult<()> {
-        self.on = (self.wanted)(meta.kind, &meta.name);
-        if self.on {
-            self.items.push(Zeroizing::new(Vec::new()));
-        }
-        Ok(())
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> TargetResult<()> {
-        if let (true, Some(v)) = (self.on, self.items.last_mut()) {
-            if v.len().saturating_add(bytes.len()) > MAX_LOG_LEN {
-                return Err(SourceError::Failed);
-            }
-            v.extend_from_slice(bytes);
-        }
-        Ok(())
-    }
-
-    fn end_item(&mut self) -> TargetResult<()> {
-        self.on = false;
-        Ok(())
-    }
-}
-
-/// Drops onion keys on their way to the sink.
-struct Withhold<'a> {
-    sink: &'a mut dyn ItemSink,
-    hostile: bool,
-    skipping: bool,
-    withheld: usize,
-}
-
-impl ItemSink for Withhold<'_> {
-    fn begin_item(&mut self, meta: &ItemMeta) -> TargetResult<()> {
-        self.skipping = self.hostile && meta.kind == ItemKind::OnionKey;
-        if self.skipping {
-            self.withheld = self.withheld.saturating_add(1);
-            return Ok(());
-        }
-        self.sink.begin_item(meta)
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> TargetResult<()> {
-        if self.skipping {
-            return Ok(());
-        }
-        self.sink.write(bytes)
-    }
-
-    fn end_item(&mut self) -> TargetResult<()> {
-        if self.skipping {
-            self.skipping = false;
-            return Ok(());
-        }
-        self.sink.end_item()
     }
 }

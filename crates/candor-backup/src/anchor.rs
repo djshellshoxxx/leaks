@@ -246,8 +246,13 @@ pub(crate) struct AnchoredLink {
     pub(crate) hash: [u8; 32],
     /// The set was created no earlier than this day.
     pub(crate) not_before: Day,
+    /// `not_before` comes from an earlier anchor. False for the oldest retained anchor,
+    /// where it is only an assumption.
+    pub(crate) start_proven: bool,
     /// The set was created no later than this day.
     pub(crate) not_after: Day,
+    /// Number of the anchor that lists the set.
+    pub(crate) anchor: u64,
 }
 
 /// The verified anchor sequence of a store.
@@ -255,6 +260,9 @@ pub(crate) struct AnchoredLink {
 pub(crate) struct AnchorLog {
     pub(crate) chains: BTreeMap<ChainId, BTreeMap<u64, AnchoredLink>>,
     pub(crate) newest: Option<(u64, Day)>,
+    pub(crate) oldest: Option<(u64, Day)>,
+    /// Day of every verified anchor object.
+    pub(crate) days: BTreeMap<AnchorId, Day>,
     /// Objects under an anchor name that did not verify. They are never used.
     pub(crate) forged: Vec<AnchorId>,
 }
@@ -284,6 +292,7 @@ impl AnchorLog {
             if by_seq.get(&a.seq).is_some_and(|(_, h)| *h != hash) {
                 return Err(Refusal::AnchorChainBroken.into());
             }
+            log.days.insert(*id, a.day);
             by_seq.insert(a.seq, (a, hash));
         }
         if let AnchorFloor::Witnessed(w) = floor
@@ -316,7 +325,9 @@ impl AnchorLog {
                         AnchoredLink {
                             hash: *l,
                             not_before,
+                            start_proven: last.is_some(),
                             not_after: a.day,
+                            anchor: *seq,
                         },
                     );
                 }
@@ -324,6 +335,7 @@ impl AnchorLog {
             last = Some((*seq, *hash, a.day));
         }
         log.newest = last.map(|(s, _, d)| (s, d));
+        log.oldest = by_seq.first_key_value().map(|(s, (a, _))| (*s, a.day));
         Ok(log)
     }
 }
