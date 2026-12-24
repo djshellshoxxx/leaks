@@ -1,0 +1,85 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+M4: member epoch key rotation and destruction, forward secrecy of intake (specs/04 sections 9.5,
+12.4, 12.5, 15.2, 15.3, 25.7; ADR-030, ADR-033(2), ADR-038(6)). FM-1 (FS part).
+
+One member, two epochs n (retired) and n+1 (current). Phase 0: sources seal to both epochs
+(Tier V; the keys come from the directory, M3a), the Desk imports by re-wrapping the content key
+(CK) under the case key (CASE_AEAD), wraps the case key to its K09, and then, after the decrypt
+window, zeroizes the epoch-n private key. Phase 1: the attacker takes the whole Desk keystore
+(K08, the current and the 4 pre-published future MEKs, offline keystore backups refreshed per
+section 12.5) and, separately, may take K09. The core and intake keep every ciphertext.
+*)
+
+free ask_k09: bitstring.
+free m_old: bitstring [private].      (* imported, sealed in the retired epoch n *)
+free m_cur: bitstring [private].      (* not yet imported, sealed in the current epoch n+1 *)
+const EP_N: bitstring.
+const EP_N1: bitstring.
+const CH: bitstring.
+const CASE: bitstring.
+free pending_none: bitstring.
+
+event K09Compromised().
+event Stored(bitstring, bitstring).    (* object id, epoch *)
+event Imported(bitstring).
+event Destroyed(bitstring).
+
+(*@variant broken no-destroy: the retired epoch key survives (not zeroized, or an old keystore backup) *)
+(*@variant broken no-rotation: one MEK serves every epoch *)
+
+(*@lemma F1-forward-secrecy [V-imported,V-current-epoch-exposed]: a message sealed in a retired epoch stays secret when every key in
+   the Desk keystore except the case-key path (K09) leaks after retirement *)
+query attacker(m_old) ==> event(K09Compromised()).
+
+(*@lemma F2-current-epoch-before-leak [V-current-epoch-exposed]: before the keystore leaks (phase 0) the current-epoch
+   message is secret, although the attacker holds every ciphertext and wrap *)
+query attacker(m_cur) phase 0.
+
+(*@limit F3-no-fs-for-cases: imported content has no forward secrecy (04 section 15.3): K09
+   opens the case key and so every imported CK *)
+query attacker(m_old).
+
+(*@limit F4-retirement-gate: the Desk destroys an epoch key when the core reports no envelope
+   pending (section 12.5); a lying core makes it destroy a key that an unimported envelope still
+   needs. Suppression is detected only by batch sequence gaps (THR-101), not prevented *)
+query oid, ep: bitstring; event(Destroyed(ep)) && event(Stored(oid, ep)) ==> event(Imported(oid)).
+
+(*@reach V-imported *)
+query oid: bitstring; event(Imported(oid)).
+(*@reach V-current-epoch-exposed *)
+query attacker(m_cur).
+
+letfun sinfo(ep: bitstring) = slot_info(CH, ep).
+
+let Seal(p: bitstring, ep: bitstring, m: bitstring) =
+  new ck: bitstring; new oid: bitstring; new n: bitstring; new r: bitstring;
+  event Stored(oid, ep);
+  out(c, (ep, oid, n, hpke(p, sinfo(ep), slot_aad(oid, n), ck, r), aead(k_pay(ck, n), empty, empty, m))).
+
+process
+  new sk_n: bitstring;
+  new sk_n1: bitstring; (*-no-rotation*)
+  (*+no-rotation let sk_n1 = sk_n in +*)
+  new k08: bitstring; new k09: bitstring; new kcase: bitstring;
+  out(c, (pk_of(sk_n), pk_of(sk_n1), pk_of(k09)));
+  (* the case key, wrapped to K09 (stored by the core) *)
+  new rw: bitstring;
+  out(c, hpke(pk_of(k09), (L_WRAP_CASEKEY, suite, tenant, CASE), empty, kcase, rw));
+  (
+    Seal(pk_of(sk_n), EP_N, m_old)
+  | Seal(pk_of(sk_n1), EP_N1, m_cur)
+  | (* import of epoch-n envelopes: CK re-wrapped under the case key *)
+    (!in(c, (=EP_N, oid: bitstring, n: bitstring, slot: bitstring, ct: bitstring));
+     let ck = hpke_open(sk_n, sinfo(EP_N), slot_aad(oid, n), slot) in
+     new nw: bitstring;
+     event Imported(oid);
+     out(c, aead(kdf(kcase, L_CASE_SALT, L_WRAP_CASE), nw, (L_WRAP_CASE, tenant, CASE, oid), ck)))
+  | (* retirement: asks the core, then zeroizes *)
+    (in(c, =pending_none); event Destroyed(EP_N))
+  | (phase 1;
+     (*+no-destroy out(c, sk_n); +*)
+     out(c, (k08, sk_n1)))
+  | (phase 1; in(c, =ask_k09); event K09Compromised(); out(c, k09))
+  )

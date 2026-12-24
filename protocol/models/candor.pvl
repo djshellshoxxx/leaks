@@ -1,0 +1,102 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+Shared symbolic primitives and domain-separation labels (specs/04 sections 4, 10, 13).
+Loaded with -lib by every model. Abstractions are listed in protocol/README.md.
+*)
+
+(* The network, the intake and the core. All belong to the attacker. *)
+free c: channel.
+const empty: bitstring.
+(* One tenant, one suite. Both are public. *)
+const tenant: bitstring.
+const suite: bitstring.
+
+(* HPKE base mode, KEM + AEAD as one IND-CCA box. The sender is not authenticated.
+   Encapsulation is a function of its randomness r, so r and the public key open the box
+   exactly as the private key does (ADR-050 item 3, AUD-RM1-CORE-01). A box reveals neither
+   its plaintext nor its public key (CA-9). *)
+fun pk_of(bitstring): bitstring.
+fun hpke(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+reduc forall sk: bitstring, i: bitstring, a: bitstring, m: bitstring, r: bitstring;
+  hpke_open(sk, i, a, hpke(pk_of(sk), i, a, m, r)) = m.
+reduc forall p: bitstring, i: bitstring, a: bitstring, m: bitstring, r: bitstring;
+  hpke_open_rand(r, p, i, a, hpke(p, i, a, m, r)) = m.
+
+(* Trial decryption of a slot block with one private key. *)
+fun hpke_open3(bitstring, bitstring, bitstring, bitstring): bitstring
+reduc forall sk: bitstring, i: bitstring, a: bitstring, m: bitstring, r: bitstring, y: bitstring, z: bitstring;
+    hpke_open3(sk, i, a, (hpke(pk_of(sk), i, a, m, r), y, z)) = m
+  otherwise forall sk: bitstring, i: bitstring, a: bitstring, m: bitstring, r: bitstring, x: bitstring, z: bitstring;
+    hpke_open3(sk, i, a, (x, hpke(pk_of(sk), i, a, m, r), z)) = m
+  otherwise forall sk: bitstring, i: bitstring, a: bitstring, m: bitstring, r: bitstring, x: bitstring, y: bitstring;
+    hpke_open3(sk, i, a, (x, y, hpke(pk_of(sk), i, a, m, r))) = m.
+
+(* Ed25519. A signature does not hide its message. *)
+fun vk_of(bitstring): bitstring.
+fun sign(bitstring, bitstring): bitstring.
+fun verify(bitstring, bitstring, bitstring): bool
+reduc forall k: bitstring, m: bitstring; verify(vk_of(k), m, sign(k, m)) = true
+  otherwise forall v: bitstring, m: bitstring, s: bitstring; verify(v, m, s) = false.
+reduc forall k: bitstring, m: bitstring; signed_msg(sign(k, m)) = m.
+
+(* AEAD with nonce n and additional data a. Also stands for the whole payload STREAM. *)
+fun aead(bitstring, bitstring, bitstring, bitstring): bitstring.
+reduc forall k: bitstring, n: bitstring, a: bitstring, m: bitstring; aead_open(k, a, aead(k, n, a, m)) = m.
+
+(* One-way, collision-free functions: SHA-256, HMAC, HKDF(ikm, salt, info). *)
+fun hash(bitstring): bitstring.
+fun hmac(bitstring, bitstring): bitstring.
+fun kdf(bitstring, bitstring, bitstring): bitstring.
+
+(* Labels, specs/04 section 10 and crates/candor-core/src/labels.rs. *)
+const L_PAYLOAD: bitstring.
+const L_HEADER_MAC: bitstring.
+const L_DUMMY_SLOT: bitstring.
+const L_DUMMY_RAND: bitstring.  (* second half of the 64-byte dummy-slot output *)
+const L_DUMMY_SLOT_PT: bitstring.
+const L_SLOT: bitstring.
+const L_KEY_ID: bitstring.
+const L_WRAP_MEK: bitstring.
+const L_WRAP_CUSTODIAN: bitstring.
+const L_WRAP_REPLY: bitstring.
+const L_WRAP_ROUTING: bitstring.
+const L_WRAP_CASE: bitstring.
+const L_WRAP_CASEKEY: bitstring.
+const L_CASE_SALT: bitstring.
+const L_SOURCE_SALT: bitstring.
+const L_SOURCE_SIGN: bitstring.
+const L_SOURCE_KEM: bitstring.
+const L_SOURCE_MAILBOX: bitstring.
+const L_SOURCE_LOOKUP: bitstring.
+const L_SIG_SUBMISSION: bitstring.
+const L_SIG_SOURCE_MESSAGE: bitstring.
+const L_SIG_SEALER: bitstring.
+const L_SIG_REPLY: bitstring.
+const L_SIG_KD: bitstring.
+const L_SIG_CHECKPOINT: bitstring.
+const L_SIG_COSIGN: bitstring.
+
+(* Object types, specs/04 section 13.1. *)
+const T_SUBMISSION: bitstring.
+const T_BUNDLE: bitstring.
+const T_IDENTITY: bitstring.
+const T_REPLY: bitstring.
+const T_SOURCE_MESSAGE: bitstring.
+
+(* Key kinds of key_id, section 13.2. *)
+const KIND_MEK: bitstring.
+
+(* Directory entry types, section 14.2. *)
+const E_KEY_ADMIN: bitstring.
+const E_GOVERNANCE: bitstring.
+const E_USER_KEYS: bitstring.
+const E_CHANNEL_IDENTITY: bitstring.
+const E_ORPHAN: bitstring.
+const E_ROSTER: bitstring.
+const E_MEMBER_EPOCH: bitstring.
+
+letfun key_id(p: bitstring) = hash((L_KEY_ID, suite, KIND_MEK, p)).
+letfun k_mac(ck: bitstring, oid: bitstring) = kdf(ck, oid, (L_HEADER_MAC, suite)).
+letfun k_pay(ck: bitstring, n: bitstring) = kdf(ck, n, (L_PAYLOAD, suite)).
+letfun slot_info(ch: bitstring, ep: bitstring) = (L_WRAP_MEK, suite, tenant, ch, ep).
+letfun slot_aad(oid: bitstring, n: bitstring) = (L_SLOT, oid, n).

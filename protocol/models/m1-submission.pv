@@ -1,0 +1,188 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+M1: source submission and sealing to recipient slots (specs/04 sections 9.9, 12, 13.1 to 13.4,
+14.5 VR-9; ADR-030, ADR-033, ADR-050). FM-1.
+
+Honest: Tier V clients, the Tier W sealer (until compromised), Desks of members.
+Attacker: the network, the intake and the core; any number of own sources and own members;
+adaptive compromise of member epoch keys (MEK), source passphrases and the sealer.
+Assumed: source and Desk use the same directory (table mek). M3a and M3b cover that.
+The slot block has 3 of the 16 slots: two recipients and one dummy.
+*)
+
+const DUMMY: bitstring.
+const P1: bitstring.
+const P2: bitstring.
+const P3: bitstring.
+const TIER_V: bitstring.
+const TIER_W: bitstring.
+free ask_mek, ask_source, ask_sealer: bitstring.
+fun listed(bitstring, bitstring): bitstring [data].
+
+table mek(bitstring, bitstring, bitstring).   (* channel, epoch, public key *)
+
+event Directory(bitstring, bitstring, bitstring).
+event MekCompromised(bitstring).
+event SourceCompromised(bitstring).
+event SealerCompromised().
+event HonestSource(bitstring).
+(* sign_pk, tier, channel, epoch, object id, recipient list, message *)
+event Submitted(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event Recipient(bitstring, bitstring).            (* message, a chosen recipient's key *)
+event UsedTierW(bitstring).
+event DeskAccepts(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event DeskAcceptsOnce(bitstring, bitstring).       (* import id, object id *)
+event SubmittedOnce(bitstring).
+event SlotAccepted(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event MessageOf(bitstring, bitstring).             (* tier, message *)
+
+(*@variant broken count-only-check: the Desk counts listed slots but does not re-derive them (pre-ADR-050(3)) *)
+(*@variant broken no-source-sig: the Desk does not verify source_sig *)
+(*@variant broken list-in-clear: the Recipient List (with enc_rand) leaves the AEAD payload *)
+
+(*@lemma S1-secrecy-tier-v [V-tier-v-import,V-compromised-recipient-reads]: a Tier V message leaks only if the MEK of a recipient chosen for it leaks.
+   So a member who was not chosen (COI filter) cannot read it, compromised or not *)
+query m, p: bitstring;
+  event(MessageOf(TIER_V, m)) && attacker(m)
+  ==> event(Recipient(m, p)) && event(MekCompromised(p)).
+
+(*@lemma S2-secrecy-tier-w [V-tier-w-import]: the same for Tier W, unless the sealer is compromised *)
+query m, p: bitstring;
+  event(MessageOf(TIER_W, m)) && attacker(m)
+  ==> (event(Recipient(m, p)) && event(MekCompromised(p))) || event(SealerCompromised()).
+
+(*@lemma S3-agreement [V-tier-v-import,V-tier-w-import]: what a Desk accepts from an honest source is what that source sent,
+   in the same channel, epoch, object, tier and with the same recipient list. A compromised
+   sealer holds the passphrase of every source that used Tier W and can act as that source *)
+query v, t, ch, ep, oid, l, m: bitstring;
+  event(HonestSource(v)) && event(DeskAccepts(v, t, ch, ep, oid, l, m))
+  ==> event(Submitted(v, t, ch, ep, oid, l, m)) || event(SourceCompromised(v))
+   || (event(UsedTierW(v)) && event(SealerCompromised())).
+
+(*@lemma S4-no-hidden-recipient [V-real-slot,V-dummy-slot]: every slot of an accepted envelope, even one built by a malicious
+   sealer, is sealed to the key the signed list names for it, a directory key, or is the dummy *)
+query i, e, ck, oid, ch, ep, p, inf, a, x, r, r2: bitstring;
+  event(SlotAccepted(i, e, ck, oid, ch, ep, hpke(p, inf, a, x, r)))
+  ==> (e = listed(hash((L_KEY_ID, suite, KIND_MEK, p)), r2) && event(Directory(ch, ep, p)))
+   || (e = DUMMY && p = pk_of(kdf(ck, oid, (L_DUMMY_SLOT, i)))).
+
+(*@limit S5-import-once: the envelope itself does not stop a second import; the core's
+   nonce registry and the batch sequence have to (specs/06 section 10, THR-101) *)
+query i, oid: bitstring; inj-event(DeskAcceptsOnce(i, oid)) ==> inj-event(SubmittedOnce(oid)).
+
+(*@reach V-tier-v-import *)
+query v, ch, ep, oid, l, m: bitstring;
+  event(Submitted(v, TIER_V, ch, ep, oid, l, m)) && event(DeskAccepts(v, TIER_V, ch, ep, oid, l, m)).
+(*@reach V-tier-w-import *)
+query v, ch, ep, oid, l, m: bitstring;
+  event(Submitted(v, TIER_W, ch, ep, oid, l, m)) && event(DeskAccepts(v, TIER_W, ch, ep, oid, l, m)).
+(*@reach V-compromised-recipient-reads *)
+query m, p: bitstring;
+  event(MessageOf(TIER_V, m)) && event(Recipient(m, p)) && event(MekCompromised(p)) && attacker(m).
+(*@reach V-real-slot *)
+query i, k, r, ck, oid, ch, ep, s: bitstring; event(SlotAccepted(i, listed(k, r), ck, oid, ch, ep, s)).
+(*@reach V-dummy-slot *)
+query i, ck, oid, ch, ep, s: bitstring; event(SlotAccepted(i, DUMMY, ck, oid, ch, ep, s)).
+
+letfun dummy_slot(ck: bitstring, oid: bitstring, n: bitstring, ch: bitstring, ep: bitstring, i: bitstring) =
+  hpke(pk_of(kdf(ck, oid, (L_DUMMY_SLOT, i))), slot_info(ch, ep), slot_aad(oid, n),
+       kdf(ck, oid, (L_DUMMY_SLOT_PT, i)), kdf(ck, oid, (L_DUMMY_RAND, i))).
+
+(* ADR-050 item 3: re-derive the slot from the signed entry and compare. *)
+letfun slot_ok(ch: bitstring, ep: bitstring, oid: bitstring, n: bitstring, ck: bitstring,
+               i: bitstring, e: bitstring, s: bitstring) =
+  if e = DUMMY then s = dummy_slot(ck, oid, n, ch, ep, i)
+  else let listed(k, r) = e in
+    (get mek(=ch, =ep, p) suchthat key_id(p) = k in
+       s = hpke(p, slot_info(ch, ep), slot_aad(oid, n), ck, r) (*-count-only-check*)
+       (*+count-only-check true +*)
+     else false)
+  else false.
+
+let Seal(tier: bitstring, k35: bitstring, ch: bitstring, ep: bitstring, seed: bitstring, m: bitstring) =
+  let ssk = kdf(seed, L_SOURCE_SALT, L_SOURCE_SIGN) in
+  let spk = pk_of(kdf(seed, L_SOURCE_SALT, L_SOURCE_KEM)) in
+  let mbox = kdf(seed, L_SOURCE_SALT, L_SOURCE_MAILBOX) in
+  get mek(=ch, =ep, pa) in
+  get mek(=ch, =ep, pb) in
+  new ck: bitstring; new oid: bitstring; new n: bitstring;
+  new ra: bitstring; new rb: bitstring;
+  let slots = (hpke(pa, slot_info(ch, ep), slot_aad(oid, n), ck, ra),
+               hpke(pb, slot_info(ch, ep), slot_aad(oid, n), ck, rb),
+               dummy_slot(ck, oid, n, ch, ep, P3)) in
+  let hdr = (T_SUBMISSION, tenant, ch, ep, hash(slots), oid, n) in
+  let l = (listed(key_id(pa), ra), listed(key_id(pb), rb), DUMMY) in
+  let cbor = (mbox, spk, vk_of(ssk), tier, m, l) in
+  let src_sig = sign(ssk, (L_SIG_SUBMISSION, hash(hdr), hash(cbor))) in
+  let sealer_sig = sign(k35, (L_SIG_SEALER, hash(hdr), hash(cbor))) in
+  event Submitted(vk_of(ssk), tier, ch, ep, oid, l, m);
+  event SubmittedOnce(oid);
+  event MessageOf(tier, m);
+  event Recipient(m, pa);
+  event Recipient(m, pb);
+  (*+list-in-clear out(c, l); +*)
+  out(c, (hdr, hmac(k_mac(ck, oid), hdr), slots, mbox,
+          aead(k_pay(ck, n), empty, empty, (cbor, src_sig, sealer_sig)))).
+
+let Source(k35: bitstring, sealer: channel) =
+  new seed: bitstring;
+  let v = vk_of(kdf(seed, L_SOURCE_SALT, L_SOURCE_SIGN)) in
+  event HonestSource(v);
+  ( (!in(c, (ch: bitstring, ep: bitstring)); new m: bitstring; new none: bitstring;
+      Seal(TIER_V, none, ch, ep, seed, m))
+  | (!in(c, (ch2: bitstring, ep2: bitstring)); new m2: bitstring;
+      event UsedTierW(v);
+      out(sealer, (ch2, ep2, seed, m2)))
+  | (in(c, =ask_source); event SourceCompromised(v); out(c, seed)) ).
+
+(* Tier W (section 12.3): the sealer gets the plaintext and the passphrase over the onion circuit
+   and runs the same sealing code. *)
+let Sealer(k35: bitstring, sealer: channel) =
+  !in(sealer, (ch: bitstring, ep: bitstring, seed: bitstring, m: bitstring));
+   Seal(TIER_W, k35, ch, ep, seed, m).
+
+let Desk(sk: bitstring, ch: bitstring, ep: bitstring, vk35: bitstring) =
+  in(c, (hdr: bitstring, mac: bitstring, slots: bitstring, ct: bitstring));
+  let (=T_SUBMISSION, =tenant, =ch, =ep, =hash(slots), oid: bitstring, n: bitstring) = hdr in
+  let ck = hpke_open3(sk, slot_info(ch, ep), slot_aad(oid, n), slots) in
+  if mac = hmac(k_mac(ck, oid), hdr) then
+  let (cbor: bitstring, src_sig: bitstring, sealer_sig: bitstring) = aead_open(k_pay(ck, n), empty, ct) in
+  let (mbox: bitstring, spk: bitstring, v: bitstring, tier: bitstring, m: bitstring, l: bitstring) = cbor in
+  if verify(v, (L_SIG_SUBMISSION, hash(hdr), hash(cbor)), src_sig) then (*-no-source-sig*)
+  if tier = TIER_V || (tier = TIER_W && verify(vk35, (L_SIG_SEALER, hash(hdr), hash(cbor)), sealer_sig)) then
+  let (e1: bitstring, e2: bitstring, e3: bitstring) = l in
+  let (s1: bitstring, s2: bitstring, s3: bitstring) = slots in
+  if slot_ok(ch, ep, oid, n, ck, P1, e1, s1) then
+  if slot_ok(ch, ep, oid, n, ck, P2, e2, s2) then
+  if slot_ok(ch, ep, oid, n, ck, P3, e3, s3) then
+  event SlotAccepted(P1, e1, ck, oid, ch, ep, s1);
+  event SlotAccepted(P2, e2, ck, oid, ch, ep, s2);
+  event SlotAccepted(P3, e3, ck, oid, ch, ep, s3);
+  event DeskAccepts(v, tier, ch, ep, oid, l, m);
+  new i: bitstring;
+  event DeskAcceptsOnce(i, oid).
+
+let Member(vk35: bitstring) =
+  in(c, (ch: bitstring, ep: bitstring));
+  new sk: bitstring;
+  event Directory(ch, ep, pk_of(sk));
+  insert mek(ch, ep, pk_of(sk));
+  out(c, pk_of(sk));
+  ( (!Desk(sk, ch, ep, vk35))
+  | (in(c, =ask_mek); event MekCompromised(pk_of(sk)); out(c, sk)) ).
+
+(* A dishonest member registers any key it likes. *)
+let RogueMember() =
+  in(c, (ch: bitstring, ep: bitstring, p: bitstring));
+  event MekCompromised(p);
+  event Directory(ch, ep, p);
+  insert mek(ch, ep, p).
+
+process
+  new k35: bitstring;
+  new sealer: channel;
+  out(c, vk_of(k35));
+  ( (!Source(k35, sealer)) | Sealer(k35, sealer) | (!Member(vk_of(k35))) | (!RogueMember())
+  | (in(c, =ask_sealer); event SealerCompromised(); out(c, k35);
+     !in(sealer, x: bitstring); out(c, x)) )
