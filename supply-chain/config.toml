@@ -31,6 +31,9 @@ criteria = "safe-to-deploy"
 [policy.candor-core]
 criteria = "safe-to-deploy"
 
+[policy.candor-desk-keystore]
+criteria = "safe-to-deploy"
+
 [policy.candor-ekv]
 criteria = "safe-to-deploy"
 
