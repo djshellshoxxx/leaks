@@ -1,0 +1,31 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# Engineering ownership registry
+
+One row per claimed unit. Claim before editing; an unlisted path is unowned, a listed path is
+occupied until its row says `integrated`. Unknown ownership counts as occupied. Only local
+`wip/*` branches are used; everything is integrated serially onto the integration branch.
+
+Integration branch: `nodata/elegant-carson-v90s3l` · base: `49dbcfa` (`claude/tender-tesla-z8tfnl`)
+Session: 2026-12-24, coordinator = AI session (builder, auditor and fixer are separate agent
+contexts of the same model family; this is not human or external review).
+
+## Round 1
+
+| Unit | Branch | Exclusive paths | Tier | Requirements | Depends on | Status |
+|---|---|---|---|---|---|---|
+| A1 web | `wip/web` | `crates/candor-intake-web`, `crates/candor-source-ui` | T1 | SW-14, SW-15, WEB-11, 11 §5.6, S08, C4 signals | sealer/store protocol (stable) | building |
+| A2 daemons | `wip/daemons` | new intake binary crate(s), `deploy/`, `crates/candor-memlock` | T1 | IMP-RM2-001/003/004/005/010, O-2, O-3, ADR-055..057 | sealer, store, web public APIs | building |
+| B1 authz | `wip/authz` | `crates/candor-authz`, `crates/candor-auth`, `crates/candor-case` | T1 | IMP-RM3-004..007/013, 15 §4-§5, ADR-015/029/037/044/045 | none | building |
+| C1 case-db | `wip/casedb` | `crates/candor-case-db` | T1 | IMP-RM3-001..003/008, SEC-001/003, 09 §5-§9 | none | building |
+| C2 relay | `wip/relay` | `crates/candor-relay` | T1 | IMP-RM3-009..012, 07 §5.4, ADR-009/038/047 | none | building |
+| C3 worker/notify | `wip/worker` | `crates/candor-worker`, `crates/candor-notify` | T1 | 07 §5.7, §5.8, §6; IMP-RM3-016 | none | building |
+| D1 audit | `wip/audit` | `crates/candor-log`, new `crates/candor-audit` | T1 | LOG-25, LOG-26, 07 §5.9, 20, IMP-RM3-014 | none | building |
+| D2 erasure | `wip/ekv` | `crates/candor-ekv`, `crates/candor-retention` | T0/T1 | SEC-004, SEC-006, IMP-RM3-017/018, 07 §5.12, 35, ADR-025/033/044/047 | none | building |
+| C4 keydir | `wip/keydir` | new `crates/candor-keydir` | T0/T1 | IMP-RM3-015, 07 §5.10, 04 §14, ADR-036/046 | `candor-core::kd` (read only) | queued |
+| E1 viewer host | `wip/viewer` | new `crates/candor-viewer-host` | T1 | 10 §6, §10, §15; IMPL-RM4 §4.5, §4.7; ADR-012/042 | none | queued |
+| F1 platform/check | `wip/platform` | new `crates/candor-platform`, new `crates/candor-check` | T0/T1 | IMPL-RM5 S2, S4, S6; ADR-028/040/045 | none | queued |
+| F2 update client | `wip/update` | new `crates/candor-update` | T0 | IMPL-RM5 S3, 33 §4, §7, §8, §14; ADR-046(3) | none | queued |
+
+Shared files (`Cargo.lock`, `supply-chain/config.toml` `[policy.*]` blocks, `process/STATUS.md`,
+this file) are changed only by the coordinator at integration, except first-party lock edges and
+append-only policy blocks for a unit's own new crate.
