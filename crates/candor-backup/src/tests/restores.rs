@@ -62,7 +62,7 @@ fn erasure_log_must_be_complete() {
     assert!(t.readable(1) && !t.readable(3));
     // Tampered copies stop the restore.
     let mut reordered = full.clone();
-    let (x, y) = reordered[4..].split_at_mut(96);
+    let (x, y) = reordered[LIST_HEAD..].split_at_mut(96);
     x.swap_with_slice(y);
     for bad in [reordered, full[..full.len() - 1].to_vec(), Vec::new()] {
         let mut b = with_copy.clone();
@@ -282,7 +282,7 @@ fn intake_deletions_are_applied() {
     b.replica = Some(good[..good.len() - 1].to_vec());
     refused(&b, Refusal::DeletionListUnavailable);
     let mut swapped = good.clone();
-    let (x, y) = swapped[4..].split_at_mut(96);
+    let (x, y) = swapped[LIST_HEAD..].split_at_mut(96);
     x.swap_with_slice(y);
     b.replica = Some(swapped);
     refused(&b, Refusal::DeletionListUnavailable);

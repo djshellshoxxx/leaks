@@ -11,6 +11,7 @@
 
 mod attacks;
 mod format;
+mod insider;
 mod lab;
 mod restores;
 mod structural;

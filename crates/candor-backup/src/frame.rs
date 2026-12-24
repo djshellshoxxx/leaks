@@ -416,6 +416,12 @@ pub(crate) mod tests {
         *dirty.last_mut().unwrap() = 1;
         let mut d = FrameDecoder::new(SetType::Core);
         assert!(d.push(&dirty, &mut Collect::default()).is_err());
+        // An item shorter or longer than its end frame says.
+        let at = v.windows(9).position(|w| w == [4, 0, 0, 0, 0, 0, 0, 0, 7]);
+        let mut wrong = v.clone();
+        *wrong.get_mut(at.unwrap() + 8).unwrap() = 8;
+        let mut d = FrameDecoder::new(SetType::Core);
+        assert!(d.push(&wrong, &mut Collect::default()).is_err());
         // Wrong count.
         counts.insert("blobs".into(), 2);
         let mut d = FrameDecoder::new(SetType::Core);

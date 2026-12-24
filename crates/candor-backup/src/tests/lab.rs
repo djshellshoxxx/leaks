@@ -389,17 +389,26 @@ impl Site {
 fn list_key() -> SigningKey {
     SigningKey::from_seed(&[77; 32])
 }
-fn chain_hashes(items: &[[u8; 32]]) -> Vec<[u8; 32]> {
-    let mut prev = [0; 32];
+fn chain_hashes(mut prev: [u8; 32], items: &[[u8; 32]]) -> Vec<[u8; 32]> {
     let next = |i: &[u8; 32]| {
         prev = sha256(&[&prev, i]);
         prev
     };
     items.iter().map(next).collect()
 }
+/// Bytes before the first 96-byte record.
+pub const LIST_HEAD: usize = 4 + 8 + 4 + 32;
 pub fn sign_list(items: &[[u8; 32]]) -> Vec<u8> {
+    sign_pruned(items, 0, Day(0))
+}
+/// The list without its first `first` entries, pruned up to `through`.
+pub fn sign_pruned(items: &[[u8; 32]], first: usize, through: Day) -> Vec<u8> {
+    let hashes = chain_hashes([0; 32], items);
     let mut v = b"LIST".to_vec();
-    for (i, h) in items.iter().zip(chain_hashes(items)) {
+    v.extend((first as u64).to_be_bytes());
+    v.extend(through.0.to_be_bytes());
+    v.extend(first.checked_sub(1).map_or([0; 32], |i| hashes[i]));
+    for (i, h) in items.iter().zip(hashes).skip(first) {
         v.extend(i);
         v.extend(list_key().sign(&h));
     }
@@ -408,40 +417,40 @@ pub fn sign_list(items: &[[u8; 32]]) -> Vec<u8> {
 pub fn witness(items: &[[u8; 32]]) -> LogWitness {
     LogWitness {
         entries: items.len() as u64,
-        head: chain_hashes(items).last().copied().unwrap_or([0; 32]),
+        head: chain_hashes([0; 32], items)
+            .last()
+            .copied()
+            .unwrap_or([0; 32]),
     }
 }
 
 #[derive(Debug)]
 pub struct ListVerifier;
 impl ListVerifier {
-    fn parse(bytes: &[u8]) -> R<Vec<([u8; 32], [u8; 32])>> {
-        let body = bytes
-            .strip_prefix(b"LIST")
-            .ok_or(SourceError::Unverifiable)?;
+    fn log<T>(bytes: &[u8], f: fn([u8; 32]) -> T) -> R<VerifiedLog<T>> {
+        let bad = SourceError::Unverifiable;
+        let (head, body) = bytes.split_first_chunk::<LIST_HEAD>().ok_or(bad)?;
         let (recs, rest) = body.as_chunks::<96>();
-        if !rest.is_empty() {
-            return Err(SourceError::Unverifiable);
+        if !head.starts_with(b"LIST") || !rest.is_empty() {
+            return Err(bad);
         }
+        let first = u64::from_be_bytes(head[4..12].try_into().unwrap());
+        let through = Day(u32::from_be_bytes(head[12..16].try_into().unwrap()));
         let items: Vec<[u8; 32]> = recs.iter().map(|r| r[..32].try_into().unwrap()).collect();
-        let hashes = chain_hashes(&items);
+        let hashes = chain_hashes(head[16..].try_into().unwrap(), &items);
         for (r, h) in recs.iter().zip(&hashes) {
             let sig = r[32..].try_into().unwrap();
-            verify_strict(&list_key().verifying_key_bytes(), h, &sig)
-                .map_err(|_| SourceError::Unverifiable)?;
+            verify_strict(&list_key().verifying_key_bytes(), h, &sig).map_err(|_| bad)?;
         }
-        Ok(items.into_iter().zip(hashes).collect())
-    }
-    fn log<T>(bytes: &[u8], f: fn([u8; 32]) -> T) -> R<VerifiedLog<T>> {
         let entry = |(i, hash)| LogEntry {
             hash,
             day: DAY,
             item: f(i),
         };
         Ok(VerifiedLog {
-            first: 0,
-            pruned_through: None,
-            entries: Self::parse(bytes)?.into_iter().map(entry).collect(),
+            first,
+            pruned_through: (first > 0).then_some(through),
+            entries: items.into_iter().zip(hashes).map(entry).collect(),
         })
     }
 }
@@ -477,6 +486,8 @@ pub struct Target {
     pub ignore_erasure: bool,
     pub ignore_holds: bool,
     pub counts_ok: bool,
+    /// Reported as missing in addition to the real ones.
+    pub also_missing: Vec<CaseRef>,
 }
 
 impl Target {
@@ -495,6 +506,7 @@ impl Target {
             ignore_erasure: false,
             ignore_holds: false,
             counts_ok: true,
+            also_missing: Vec::new(),
         }
     }
     fn op(&mut self, name: &'static str) -> R<()> {
@@ -599,7 +611,8 @@ impl CoreTarget for Target {
         Ok(())
     }
     fn cases_without_key(&self) -> R<Vec<CaseRef>> {
-        Ok(self.rows.difference(&self.keys).copied().collect())
+        let missing = self.rows.difference(&self.keys);
+        Ok(missing.chain(&self.also_missing).copied().collect())
     }
 }
 impl IntakeTarget for Target {
