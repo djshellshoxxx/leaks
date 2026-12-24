@@ -68,7 +68,7 @@ fn rewrite(change: impl FnOnce(&mut Manifest, &mut SetHeader, &mut bool)) -> (La
     *lab.store.body(ObjectName::Manifest(id)) = sealed;
     *lab.store.body(ObjectName::Signature(id)) = link.sign(&signing_key(ProducerRole::Core));
     let state = &mut lab.states.get_mut(&SetType::Core).unwrap().0;
-    *state.unanchored.last_mut().unwrap() = link;
+    state.unanchored.last_mut().unwrap().link = link;
     state.head = link.link_hash();
     lab.anchor(DAY);
     (lab, s)

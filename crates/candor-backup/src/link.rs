@@ -7,7 +7,7 @@
 
 use crate::codec::Reader;
 use crate::error::{Error, Refusal, Result};
-use crate::ids::{ChainId, SetId};
+use crate::ids::{ChainId, Day, SetId};
 use candor_core::hash::sha256;
 use candor_core::sig::{SigningKey, verify_strict};
 
@@ -37,6 +37,16 @@ pub struct SetLink {
     pub(crate) header_hash: [u8; 32],
     pub(crate) manifest_hash: [u8; 32],
     pub(crate) prev: [u8; 32],
+}
+
+/// A commit record and the creation day from the encrypted manifest. Only the producer
+/// side knows the day without a key; anchoring uses it to notice a set that is too late.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatedLink {
+    /// The record.
+    pub link: SetLink,
+    /// Creation day of the set.
+    pub day: Day,
 }
 
 impl SetLink {

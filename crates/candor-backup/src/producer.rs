@@ -11,7 +11,7 @@ use crate::error::{Error, Result, SourceError, StoreError};
 use crate::frame::{FrameEncoder, ItemMeta};
 use crate::header::{SetHeader, manifest_core_header};
 use crate::ids::{ChainId, Day, ObjectName, RunId, SetId};
-use crate::link::{SetLink, genesis_hash};
+use crate::link::{DatedLink, SetLink, genesis_hash};
 use crate::manifest::{Hex32, Manifest, SegmentEntry};
 use crate::padding::{Geometry, MAX_SEGMENTS, padded_segments};
 use crate::policy::{ProducerRole, RetentionPolicy, SetType};
@@ -53,7 +53,7 @@ pub struct ChainState {
     pub pending: Option<PendingCommit>,
     /// Committed sets that no anchor lists yet: the input of
     /// [`crate::anchor::publish_anchor`]. Kept here so that a crash cannot lose one.
-    pub unanchored: Vec<SetLink>,
+    pub unanchored: Vec<DatedLink>,
 }
 
 impl ChainState {
@@ -75,7 +75,7 @@ impl ChainState {
 /// this call is harmless: anchoring ignores links it already has.
 pub fn forget_anchored(states: &mut dyn ChainStateStore, next_link: u64) -> Result<()> {
     let mut state = states.load()?;
-    state.unanchored.retain(|l| l.seq >= next_link);
+    state.unanchored.retain(|l| l.link.seq >= next_link);
     Ok(states.save(&state)?)
 }
 
@@ -418,7 +418,10 @@ impl SetWriter<'_> {
             .put_new(&ObjectName::Manifest(self.set_id), &manifest_enc, until)?;
 
         let mut unanchored = core::mem::take(&mut self.state.unanchored);
-        unanchored.push(link);
+        unanchored.push(DatedLink {
+            link,
+            day: self.facts.day,
+        });
         self.state = ChainState {
             unanchored,
             chain: self.producer.chain,

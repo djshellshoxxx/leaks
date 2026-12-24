@@ -8,8 +8,8 @@
 
 use crate::codec::{Reader, len_u32, to_usize};
 use crate::error::{Error, Refusal, Result, SourceError, StoreError};
-use crate::ids::{AnchorId, ChainId, Day, ObjectName};
-use crate::link::SetLink;
+use crate::ids::{AnchorId, ChainId, Day, ObjectName, SetId};
+use crate::link::DatedLink;
 use crate::policy::RetentionPolicy;
 use crate::store::{PutOnlyStore, ReadOnlyStore};
 use candor_core::hash::sha256;
@@ -22,6 +22,16 @@ const HASH_DOMAIN: &[u8] = b"candor-backup/1 anchor";
 const MAX_CHAINS: usize = 64;
 const MAX_LINKS: usize = 65_536;
 const MAX_ANCHOR_LEN: u64 = 4 * 1024 * 1024;
+
+/// Days by which a manifest may be older than the anchor before it: a set started before
+/// midnight can be committed after that anchor was signed.
+const ANCHOR_SLACK_DAYS: u32 = 1;
+
+/// A set of this day may be listed by an anchor of day `to` that follows one of day
+/// `from`. Anchoring warns and a restore refuses by this one rule.
+pub(crate) fn day_fits(day: Day, from: Option<Day>, to: Day) -> bool {
+    day <= to && from.is_none_or(|f| day.0.saturating_add(ANCHOR_SLACK_DAYS) >= f.0)
+}
 
 /// Links of one chain recorded by one anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +125,10 @@ pub struct AnchorState {
     pub next_link: BTreeMap<ChainId, u64>,
     /// A signed anchor that may not be in the store yet.
     pub pending: Option<(AnchorId, Vec<u8>, Day)>,
+    /// Warning: sets listed by the last [`publish_anchor`] whose day does not fit the
+    /// anchors, mostly because an earlier anchor left them out. No restore will ever
+    /// accept them and no override exists. Raise an alarm and make new sets.
+    pub unrestorable: Vec<SetId>,
 }
 
 impl AnchorState {
@@ -127,6 +141,7 @@ impl AnchorState {
             last_day: Day(0),
             next_link: BTreeMap::new(),
             pending: None,
+            unrestorable: Vec::new(),
         }
     }
 }
@@ -161,20 +176,29 @@ pub fn resume_anchor(
 /// `links` are the sets committed since the last anchor, in chain order; sets that are
 /// already anchored are skipped, so passing too many is harmless. A gap is an error.
 /// `audit_checkpoint` is the hash of the newest audit checkpoint.
+///
+/// A set that comes too late is still listed, because leaving it out would stop its chain
+/// for good, and is reported in [`AnchorState::unrestorable`]. The caller must check that
+/// list after every call. Warnings of an interrupted anchor are carried into the next one.
 pub fn publish_anchor(
     key: &SigningKey,
     day: Day,
     audit_checkpoint: [u8; 32],
-    links: &[SetLink],
+    links: &[DatedLink],
     store: &mut dyn PutOnlyStore,
     states: &mut dyn AnchorStateStore,
 ) -> Result<AnchorState> {
+    let interrupted = states.load()?.pending.is_some();
     let mut state = resume_anchor(store, states)?;
+    if !interrupted {
+        state.unrestorable.clear();
+    }
+    let previous = state.next_seq.checked_sub(1).map(|_| state.last_day);
     if day < state.last_day {
         return Err(Error::Policy("clock went backwards"));
     }
     let mut runs: BTreeMap<ChainId, AnchoredRun> = BTreeMap::new();
-    for l in links {
+    for DatedLink { link: l, day: made } in links {
         let next = state.next_link.entry(l.chain).or_insert(0);
         if l.seq < *next {
             continue;
@@ -183,6 +207,9 @@ pub fn publish_anchor(
             return Err(Error::Policy("a set is missing from the anchor input"));
         }
         *next = next.checked_add(1).ok_or(Error::Limit("chain length"))?;
+        if !day_fits(*made, previous, day) {
+            state.unrestorable.push(l.set_id);
+        }
         let run = runs.entry(l.chain).or_insert_with(|| AnchoredRun {
             chain: l.chain,
             first_seq: l.seq,

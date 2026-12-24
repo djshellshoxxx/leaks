@@ -21,13 +21,13 @@ mod sinks;
 
 pub use gate::{ServingPermit, first_install, serving_permit};
 
-use crate::anchor::AnchorFloor;
+use crate::anchor::{AnchorFloor, day_fits};
 use crate::catalog::{Catalog, Coverage};
 use crate::error::{Error, Refusal, Result, SourceError};
 use crate::frame::ItemSink;
 use crate::ids::{ChainId, Day, RunId, SetId};
 use crate::link::SetLink;
-use crate::logs::{CaseRef, DeletionRef, LogName, LogVerifier, LogWitness, MergedLog};
+use crate::logs::{CaseRef, DeletionRef, LogName, LogVerifier, LogWitness, MergedLog, VerifiedLog};
 use crate::open::OpenSet;
 use crate::padding::Geometry;
 use crate::policy::{DELETION_LIST_TABLES, ERASURE_MAX_DAYS, ItemKind, ProducerRole, SetType};
@@ -38,10 +38,6 @@ use sinks::{LogCapture, Withhold};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
-
-/// Days by which a manifest may be older than the anchor before it: a set started before
-/// midnight can be committed after that anchor was signed.
-const ANCHOR_SLACK_DAYS: u32 = 1;
 
 type TargetResult<T> = core::result::Result<T, SourceError>;
 
@@ -236,9 +232,10 @@ pub enum VaultPlan {
 pub enum WalPlan {
     /// No replay.
     None,
-    /// Every bundle since the core set; a gap is an error.
+    /// Every bundle since the core set; a gap or a contradicting day is an error.
     All,
-    /// Replay up to the first missing or unanchored bundle and report the cut.
+    /// Replay up to the first missing, unanchored or contradicting bundle and report the
+    /// cut.
     UpToGap,
 }
 
@@ -307,7 +304,7 @@ pub struct CoreReport {
     pub vault_paired: bool,
     /// WAL bundles replayed.
     pub wal_bundles: usize,
-    /// Newer WAL bundles were left out because of a gap.
+    /// Newer WAL bundles were left out because of a gap or a contradicting day.
     pub wal_cut: bool,
     /// WAL bundles left out because the anchors do not prove them older than the
     /// compromise day.
@@ -474,7 +471,8 @@ impl<'a> RestoreEngine<'a> {
         latest.map_or(self.env.today, |a| a.not_after) >= t0
     }
 
-    /// The day in the manifest must fit the anchors around the set.
+    /// The day in the manifest must fit the anchors around the set. No override exists;
+    /// [`crate::anchor::publish_anchor`] reports a set that can never pass.
     fn check_day(&self, s: &OpenSet) -> Result<()> {
         let day = Day(s.manifest.created_epoch_day);
         if day > self.env.today {
@@ -484,7 +482,7 @@ impl<'a> RestoreEngine<'a> {
             Some(a) => (a.start_proven.then_some(a.not_before), a.not_after),
             None => (self.catalog.anchors.newest.map(|(_, d)| d), self.env.today),
         };
-        if day > to || from.is_some_and(|f| day.0.saturating_add(ANCHOR_SLACK_DAYS) < f.0) {
+        if !day_fits(day, from, to) {
             return Err(Refusal::WrongDay.into());
         }
         Ok(())
@@ -584,6 +582,10 @@ impl<'a> RestoreEngine<'a> {
     }
 
     /// WAL bundles from the core set on, oldest first.
+    ///
+    /// Only the anchors end the walk. The day in a manifest cannot: with the slack a
+    /// bundle from after the core set can claim the day before it, and the honest bundles
+    /// below it would be dropped without a word.
     fn wal(&self, plan: WalPlan, core_day: Day, keys: &dyn DekUnwrapper) -> Result<WalBundles> {
         let mut out = WalBundles::default();
         if plan == WalPlan::None {
@@ -591,6 +593,9 @@ impl<'a> RestoreEngine<'a> {
         }
         let pinned = self.env.trust.for_type(SetType::CoreWal)?;
         let chain = pinned.chain;
+        // The bundle above claims a day before the core set. Days never fall along a
+        // chain, so every bundle below it must do the same.
+        let mut before_core = false;
         for (seq, r) in self.catalog.newest_first(chain)? {
             let anchored = self.catalog.anchored_at(chain, seq);
             if anchored.is_some_and(|a| a.not_after < core_day) {
@@ -613,8 +618,18 @@ impl<'a> RestoreEngine<'a> {
                 Ok(Some(s))
             });
             match usable {
-                Ok(None) => break,
-                Ok(Some(s)) => out.sets.push(s),
+                Ok(None) => before_core = true,
+                Ok(Some(s)) => {
+                    if before_core {
+                        if plan == WalPlan::All {
+                            return Err(Refusal::WrongDay.into());
+                        }
+                        out.sets.clear();
+                        out.cut = true;
+                        before_core = false;
+                    }
+                    out.sets.push(s);
+                }
                 Err(Error::Refused(r)) => {
                     if plan == WalPlan::All {
                         return Err(match r {
@@ -622,9 +637,12 @@ impl<'a> RestoreEngine<'a> {
                             other => other.into(),
                         });
                     }
-                    // Bundles after a gap cannot be replayed.
+                    // Bundles after a gap cannot be replayed. Below a bundle from before
+                    // the core set the day of an unreadable one is unknown, so that counts
+                    // as a gap too.
                     out.sets.clear();
                     out.cut = true;
+                    before_core = false;
                 }
                 Err(e) => return Err(e),
             }
@@ -633,12 +651,12 @@ impl<'a> RestoreEngine<'a> {
         Ok(out)
     }
 
-    /// Newest verifiable erasure log, joined from BS-ERASELOG and the other copies.
+    /// Longest verifiable erasure log, joined from every BS-ERASELOG in the store and the
+    /// other copies. Two histories are refused.
     ///
     /// Sets newer than the newest anchor or than T0 are accepted here: the log has its own
-    /// signature, and leaving a newer one out could bring an erased case back. A set from
-    /// after T0 can carry an old log, though, so the search goes on until a set that is
-    /// proven older was read.
+    /// signature, and leaving a newer one out could bring an erased case back. Any set can
+    /// carry an old log, though, so the newest one never ends the search.
     fn erasure_log(&self, inputs: &CoreInputs<'_>, since: Day) -> Result<SignedLog<CaseRef>> {
         let (mut logs, mut copies) = (Vec::new(), Vec::new());
         for bytes in inputs.other_erasure_logs {
@@ -648,9 +666,9 @@ impl<'a> RestoreEngine<'a> {
         }
         let pinned = self.env.trust.for_type(SetType::EraseLog)?;
         let chain = pinned.chain;
-        let mut found = false;
-        // Position of the newest set that could not be read.
-        let mut lost: Option<u64> = None;
+        // Readable logs and unreadable positions, newest first.
+        let mut read: Vec<(u64, VerifiedLog<CaseRef>, Zeroizing<Vec<u8>>)> = Vec::new();
+        let mut unread: Vec<u64> = Vec::new();
         for (seq, r) in self.catalog.newest_first(chain)? {
             let log = r.and_then(|(link, _)| {
                 let set = self.open_link(pinned, link, inputs.keys)?;
@@ -660,19 +678,46 @@ impl<'a> RestoreEngine<'a> {
                 Ok((inputs.erasure_log.verify(&bytes)?, bytes))
             });
             match log {
-                Ok((l, bytes)) => {
-                    logs.push(l);
-                    copies.push(bytes);
-                    found = true;
-                    if !self.maybe_after_compromise(chain, seq) {
-                        break;
-                    }
-                }
+                Ok((l, bytes)) => read.push((seq, l, bytes)),
                 Err(Error::Store(e)) => return Err(e.into()),
-                Err(_) => {
-                    lost.get_or_insert(seq);
+                Err(_) => unread.push(seq),
+            }
+        }
+        let found = !read.is_empty();
+        // The newest set from before T0 that no older set surpasses. Unreadable sets below
+        // it have usually expired and do not matter. A set with a shorter log than an older
+        // one proves nothing about the sets between them.
+        let (mut settled, mut longest) = (None, 0);
+        for (seq, l, _) in read.iter().rev() {
+            if l.end() >= longest {
+                longest = l.end();
+                if !self.maybe_after_compromise(chain, *seq) {
+                    settled = Some(*seq);
                 }
             }
+        }
+        let lost = unread
+            .first()
+            .copied()
+            .filter(|seq| settled.is_none_or(|s| *seq > s));
+        // Longest first. A log that ends before the others start holds only entries that
+        // were pruned since; `covers_since` below decides whether pruning went too far.
+        read.sort_by_key(|(_, l, _)| core::cmp::Reverse(l.end()));
+        let mut span = logs
+            .iter()
+            .map(|l: &VerifiedLog<CaseRef>| (l.first, l.end()))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        for (_, l, bytes) in read {
+            let (first, end) = span.unwrap_or((l.first, l.first));
+            if l.end() < first {
+                continue;
+            }
+            // Every log is compared, but only one that adds entries is handed on.
+            if span.is_none() || l.first < first || l.end() > end {
+                copies.push(bytes);
+            }
+            span = Some((first.min(l.first), end.max(l.end())));
+            logs.push(l);
         }
         if logs.is_empty() {
             return Err(Refusal::ErasureLogUnavailable.into());

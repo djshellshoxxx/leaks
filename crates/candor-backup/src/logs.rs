@@ -68,6 +68,14 @@ pub struct VerifiedLog<T> {
     pub entries: Vec<LogEntry<T>>,
 }
 
+impl<T> VerifiedLog<T> {
+    /// Position after the last entry.
+    pub(crate) fn end(&self) -> u64 {
+        let n = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
+        self.first.saturating_add(n)
+    }
+}
+
 /// Verifies the serialized list: pinned signature key, hash chain and order. It returns
 /// [`SourceError::Unverifiable`] for a truncated, reordered or unsigned list.
 pub trait LogVerifier<T> {

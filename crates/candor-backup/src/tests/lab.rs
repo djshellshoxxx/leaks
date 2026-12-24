@@ -6,7 +6,7 @@ use crate::error::*;
 use crate::frame::tests::meta;
 use crate::frame::{ItemMeta, ItemSink};
 use crate::ids::*;
-use crate::link::SetLink;
+use crate::link::DatedLink;
 use crate::logs::*;
 use crate::padding::Geometry;
 use crate::policy::*;
@@ -253,7 +253,7 @@ impl Lab {
         self.try_backup(t, day, run, items).unwrap().link.set_id
     }
     pub fn anchor(&mut self, day: Day) -> AnchorWitness {
-        let links: Vec<SetLink> = self
+        let links: Vec<DatedLink> = self
             .states
             .values()
             .flat_map(|s| s.0.unanchored.clone())

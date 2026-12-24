@@ -208,3 +208,216 @@ fn set_across_an_anchor_is_accepted() {
     let r = Attempt::new(&lab, &s, at(5)).core(&lab.store, &mut Target::new());
     assert!(r.is_ok());
 }
+
+fn log_items(erased: &[[u8; 32]], first: usize, through: Day) -> Items {
+    let log = sign_pruned(erased, first, through);
+    vec![(meta(ItemKind::ErasureLog, "erasure_log", 1), log)]
+}
+
+/// No compromise is declared and the witness lags: a newest BS-ERASELOG with an older
+/// validly signed log must not hide the longer one in the set before.
+#[test]
+fn stale_newest_erasure_log_does_not_hide_a_longer_one() {
+    let (mut lab, mut s) = (Lab::new(), site());
+    s.erase(2);
+    let old = s.witness();
+    lab.night(DAY, 1, &s);
+    s.erase(3);
+    let full = lab.night(at(1), 2, &s);
+    lab.backup(
+        SetType::EraseLog,
+        at(2),
+        3,
+        &log_items(&s.erased[..1], 0, DAY),
+    );
+    lab.anchor(at(2));
+    let mut a = Attempt::new(&lab, &s, at(2));
+    a.witness = Some(old);
+    a.witness_after = None;
+    a.plan.core = Select::Latest;
+    let mut t = Target::new();
+    let r = a.core(&lab.store, &mut t).unwrap();
+    assert_eq!((r.erasures_applied, r.overrides.len()), (2, 0));
+    assert!(!t.readable(3));
+    assert_eq!(t.running, Some(s.witness()));
+
+    // The same with the longest log two sets back and the one between them lost.
+    let mut gap = lab.clone();
+    let lost = gap.backup(SetType::EraseLog, at(2), 4, &log_items(&s.erased, 0, DAY));
+    gap.backup(
+        SetType::EraseLog,
+        at(2),
+        5,
+        &log_items(&s.erased[..1], 0, DAY),
+    );
+    gap.anchor(at(2));
+    a.floor = gap.floor();
+    gap.store.remove_set(lost);
+    let why = Some(Refusal::ErasureLogUnavailable.into());
+    assert_eq!(a.core(&gap.store, &mut Target::new()).err(), why);
+
+    // An unreadable set below a complete newest one stays harmless.
+    let mut fine = lab.clone();
+    fine.backup(SetType::EraseLog, at(2), 4, &log_items(&s.erased, 0, DAY));
+    fine.anchor(at(2));
+    a.floor = fine.floor();
+    fine.store.remove_set(full.log);
+    a.core(&fine.store, &mut Target::new()).unwrap();
+}
+
+/// Two validly signed histories in the store: refused, whichever is newer or longer.
+#[test]
+fn diverging_erasure_logs_are_refused() {
+    let (mut lab, mut s) = (Lab::new(), site());
+    s.erase(2);
+    lab.night(DAY, 1, &s);
+    let mut other = site();
+    other.erase(3);
+    other.erase(1);
+    lab.night(at(1), 2, &other);
+    let mut a = Attempt::new(&lab, &other, at(1));
+    a.approvals = vec![Override::IncompleteErasureLog];
+    let mut t = Target::new();
+    let why = Some(Refusal::ErasureLogInconsistent.into());
+    assert_eq!(a.core(&lab.store, &mut t).err(), why);
+    assert_eq!(t.ops, 0);
+}
+
+/// An old log that ends before the newest one starts was pruned away; the hole between
+/// them is no contradiction.
+#[test]
+fn pruned_newest_log_does_not_need_the_older_ones() {
+    let (mut lab, mut s) = (Lab::new(), site());
+    s.erase(2);
+    lab.night(DAY, 1, &s);
+    s.erase(3);
+    s.erased.push([44; 32]);
+    let run = |lab: &mut Lab, first| {
+        let dump = vec![(meta(ItemKind::DatabaseDump, "case_db", 1), vec![1; 32])];
+        lab.backup(SetType::Core, at(5), 2, &dump);
+        lab.backup(
+            SetType::EraseLog,
+            at(5),
+            2,
+            &log_items(&s.erased, first, at(4)),
+        );
+        lab.anchor(at(5));
+        let mut a = Attempt::new(lab, &s, at(5));
+        a.plan.vault = VaultPlan::Lost;
+        a.core(&lab.store, &mut Target::new()).unwrap()
+    };
+    assert_eq!(run(&mut lab.clone(), 2).erasures_applied, 1);
+    assert_eq!(run(&mut lab, 1).erasures_applied, 3);
+}
+
+/// A bundle dated one day back passes the anchor slack. It must not end the walk while
+/// older bundles belong to the replay.
+#[test]
+fn backdated_wal_inside_the_slack_is_not_silent() {
+    let wal = |n: u8| vec![(meta(ItemKind::WalSegment, "w", 1), vec![n; 32])];
+    let (mut lab, s) = (Lab::new(), site());
+    // Honest bundles from before the core set, committed after the anchor of that day.
+    lab.anchor(at(4));
+    lab.backup(SetType::CoreWal, at(4), 0, &wal(19));
+    lab.backup(SetType::CoreWal, at(4), 0, &wal(20));
+    lab.night(at(5), 1, &s);
+    let honest = lab.backup(SetType::CoreWal, at(5), 0, &wal(21));
+    lab.anchor(at(5));
+    let mut a = Attempt::new(&lab, &s, at(5));
+    a.plan.wal = WalPlan::All;
+    let r = a.core(&lab.store, &mut Target::new()).unwrap();
+    assert_eq!((r.wal_bundles, r.wal_cut), (1, false));
+
+    lab.states.get_mut(&SetType::CoreWal).unwrap().0.last_day = at(4);
+    lab.backup(SetType::CoreWal, at(4), 0, &wal(EVIL));
+    lab.backup(SetType::CoreWal, at(5), 0, &wal(22));
+    lab.anchor(at(5));
+    a.floor = lab.floor();
+    let mut t = Target::new();
+    let wrong = Some(Refusal::WrongDay.into());
+    assert_eq!(a.core(&lab.store, &mut t).err(), wrong);
+    assert_eq!(t.ops, 0);
+    a.plan.wal = WalPlan::UpToGap;
+    let r = a.core(&lab.store, &mut t).unwrap();
+    assert_eq!((r.wal_bundles, r.wal_cut), (1, true));
+    assert!(t.rows.contains(&case(21)));
+    assert!(!t.rows.contains(&case(EVIL)) && !t.rows.contains(&case(22)));
+
+    // The hidden bundle is gone as well: nobody can tell its day.
+    lab.store.remove_set(honest);
+    let r = a.core(&lab.store, &mut Target::new()).unwrap();
+    assert_eq!((r.wal_bundles, r.wal_cut), (0, true));
+    a.plan.wal = WalPlan::All;
+    let gap = Some(Refusal::WalGap.into());
+    assert_eq!(a.core(&lab.store, &mut Target::new()).err(), gap);
+}
+
+/// A set that an anchor left out for days can never be restored. Anchoring lists it, so
+/// that its chain goes on, and says so.
+#[test]
+fn late_link_is_reported_when_it_is_anchored() {
+    let (mut lab, s) = (Lab::new(), site());
+    lab.night(DAY, 1, &s);
+    let unrestorable = |lab: &Lab| lab.anchors.0.unrestorable.clone();
+    // Committed before midnight, anchored after the anchor of the next day: fine.
+    let ok = lab.unanchored_night(at(1), 2, &s);
+    let kept = lab.states.clone();
+    lab.states = Lab::new().states;
+    lab.anchor(at(2));
+    lab.states = kept.clone();
+    let mut slack = lab.clone();
+    slack.anchor(at(3));
+    assert_eq!(unrestorable(&slack), []);
+    let mut a = Attempt::new(&slack, &s, at(3));
+    a.plan.core = Select::Exact(ok.core);
+    a.core(&slack.store, &mut Target::new()).unwrap();
+
+    // One more anchor without it, and it is too late.
+    lab.states = Lab::new().states;
+    lab.anchor(at(3));
+    lab.states = kept;
+    let before = lab.clone();
+    lab.anchor(at(4));
+    let late = unrestorable(&lab);
+    assert_eq!(late.len(), 4);
+    for id in [ok.core, ok.vault, ok.log, ok.intake] {
+        assert!(late.contains(&id));
+    }
+    let mut a = Attempt::new(&lab, &s, at(4));
+    a.approvals = vec![Override::UnanchoredSet(ok.core)];
+    let wrong = Some(Refusal::WrongDay.into());
+    assert_eq!(a.core(&lab.store, &mut Target::new()).err(), wrong);
+    // The chain goes on, a new set works and the warning is not repeated.
+    let new = lab.night(at(4), 3, &s);
+    assert_eq!(unrestorable(&lab), []);
+    let a = Attempt::new(&lab, &s, at(4));
+    let r = a.core(&lab.store, &mut Target::new()).unwrap();
+    assert_eq!(r.core, new.core);
+
+    // A crash between signing and storing does not lose the warning.
+    let mut lab = before;
+    let links: Vec<_> = lab
+        .states
+        .values()
+        .flat_map(|s| s.0.unanchored.clone())
+        .collect();
+    let publish = |lab: &mut Lab| {
+        let (store, state) = (&mut lab.store, &mut lab.anchors);
+        crate::anchor::publish_anchor(&anchor_key(), at(4), [7; 32], &links, store, state)
+    };
+    lab.store.fail_from = Some(0);
+    assert!(publish(&mut lab).is_err());
+    lab.store.fail_from = None;
+    assert_eq!(publish(&mut lab).unwrap().unrestorable.len(), 4);
+}
+
+/// A set dated after its anchor is refused by every restore as well.
+#[test]
+fn set_dated_after_its_anchor_is_reported() {
+    let (mut lab, s) = (Lab::new(), site());
+    let n = lab.unanchored_night(at(1), 1, &s);
+    lab.anchor(DAY);
+    assert!(lab.anchors.0.unrestorable.contains(&n.core));
+    let e = Attempt::new(&lab, &s, at(1)).core(&lab.store, &mut Target::new());
+    assert_eq!(e.err(), Some(Refusal::WrongDay.into()));
+}

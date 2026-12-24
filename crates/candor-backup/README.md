@@ -41,13 +41,23 @@ format hides which segments are padding, the exact size, and everything inside.
   chain; a set that differs from its anchor; an anchor sequence older than the witnessed head.
 - A manifest day that contradicts the anchors before and after the set. One day of slack
   covers a set begun before midnight. Before the oldest retained anchor nothing is known.
+  This fails closed and has no override: an honest set that the anchor job left out, and that
+  is listed only after an anchor two or more days younger than the set, can never be restored.
+  `publish_anchor` still lists such a set, so that its chain goes on, and names it in
+  `AnchorState::unrestorable`. Make a new set at once.
+- WAL whose days contradict the chain. Only the anchors end the search for bundles, never the
+  day in a manifest: a bundle dated before the core set on top of one that belongs to the
+  replay is an error with `WalPlan::All`, and with `UpToGap` a cut that the report shows. The
+  same holds if a bundle below it cannot be read.
 - After a declared compromise: every set that the anchors do not prove to be older than that
   day, whatever its manifest says. A set anchored on the compromise day or not yet anchored
   counts as newer. WAL from then on is left out and counted in the report.
 - A vault set older than 14 days.
-- An erasure log that is missing, unverifiable, contradictory or shorter than witnessed. Also
-  if the newest BS-ERASELOG set cannot be read, unless the witness is known to be newer than
-  that set (`erasure_witness_after_anchor`).
+- An erasure log that is missing, unverifiable, contradictory or shorter than witnessed. The
+  logs of all readable BS-ERASELOG sets are compared and the longest is used; two histories
+  are refused. Also
+  if the newest BS-ERASELOG set, or one above the set with the longest log, cannot be read,
+  unless the witness is known to be newer than that set (`erasure_witness_after_anchor`).
 - A deletion list that is missing, unverifiable, contradictory or shorter than witnessed. Its
   entries are signed one by one, so only the witness shows a list cut between two entries.
 - A target that already holds data, or that did not keep the joined log or list.
@@ -77,7 +87,8 @@ disposal until a person has confirmed them; the report names the day of the list
   creation and 24 hours. The S3 adapter is not in this crate.
 - `ReadOnlyStore::get` returns the first version of an object.
 - `ChainStateStore`, `AnchorStateStore`: atomic and durable. After an anchor was published
-  call `forget_anchored`.
+  call `forget_anchored`, and raise an alarm if `AnchorState::unrestorable` is not empty. The
+  list is replaced by the next anchor.
 - `LogVerifier`: implemented over the formats of candor-ekv and candor-intake-store. It must
   check signature, chain and order.
 - `keep_erasure_log`, `keep_deletion_list`: the target joins the signed copies, stores the
@@ -116,6 +127,8 @@ disposal until a person has confirmed them; the report names the day of the list
   Choosing the compromise day remains a human decision.
 - A witness that is itself old does not show a deletion list that ends just as early. Deletions
   after the last import slot are lost with the intake (19 §11 DR-P1).
+- An unreadable BS-ERASELOG below a readable one is not reported if no readable older set has
+  a longer log. If the newer one carries an old log, only the log witness shows the loss.
 - Sizes hide growth only within about 25 percent.
 - Not included: S3 adapter, database, vault and audit adapters, IRK share handling, WAL
   staging, scheduling, T2 rotation, `candorctl` commands, the drill sandbox (RT-1, RT-2, RT-4,

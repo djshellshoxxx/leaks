@@ -422,7 +422,7 @@ fn anchor_crash() {
     assert_eq!(report.findings, [no_wal]);
     // A hole in the input is an error.
     let mut links = links;
-    links[0].seq += 5;
+    links[0].link.seq += 5;
     let r = publish_anchor(
         &anchor_key(),
         Day(TODAY.0 + 1),
