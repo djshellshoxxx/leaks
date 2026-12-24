@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workspace switches panic off.
+expect = ["LW005"]
+messages = ['workspace clippy::panic is', '[workspace.lints] allows clippy::panic']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+panic = "deny"
+'''
+new = '''
+panic = "allow"
+'''

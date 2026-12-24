@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Drill answered '**Nothing** at all.' with no reason.
+expect = ["TM004"]
+messages = ["without 'because'"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| AT-020 | Nothing, because this is a fixture. |'''
+new = '''
+| AT-020 | **Nothing** at all. |'''

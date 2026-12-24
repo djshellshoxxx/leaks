@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# 5a columns changed.
+expect = ["TM005"]
+messages = ["needs columns"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| (iv) COI |'''
+new = '''
+| COI |'''

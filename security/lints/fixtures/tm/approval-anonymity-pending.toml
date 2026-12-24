@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Anonymity Reviewer still pending.
+expect = ["TM001"]
+messages = ["Anonymity Reviewer"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Anonymity Reviewer: fixture-anon'''
+new = '''
+Anonymity Reviewer: TBD'''

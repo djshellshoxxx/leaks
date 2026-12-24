@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# STRIDE columns renamed.
+expect = ["TM003"]
+messages = ["STRIDE: table columns"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| Element | S | T | R |'''
+new = '''
+| Element | S | T | Q |'''

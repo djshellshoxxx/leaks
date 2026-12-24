@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# All three properties in one component, and a crate left out.
+expect = ["R2001", "R2002"]
+extends = "good.toml"
+
+[files]
+"security/rule-of-2.toml" = '''
+[[component]]
+id = "C-1"
+crates = ["candor-core", "candor-app"]
+untrusted_input = true
+memory_unsafe = true
+high_privilege = true
+evidence = "fixture"
+'''

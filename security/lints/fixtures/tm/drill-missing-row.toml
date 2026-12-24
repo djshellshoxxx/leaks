@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# One compromise drill has no row.
+expect = ["TM004"]
+messages = ['no answer for AT-025']
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| AT-025 | Nothing, because this is a fixture. |
+'''
+new = '''
+'''

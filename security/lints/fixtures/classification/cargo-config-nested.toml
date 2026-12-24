@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crate-local cargo config.
+expect = ["LW001"]
+messages = ['local lint or cargo configuration']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/.cargo/config.toml" = '''
+[build]
+'''

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Section 0 left empty.
+expect = ["TM003"]
+messages = ["section 0. is empty"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+See `crates/candor-x/src/lib.rs#fn demo`.
+'''
+new = '''
+'''

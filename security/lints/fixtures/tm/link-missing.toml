@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Trust path change with no line (one inside a comment does not count).
+expect = ["TL001"]
+extends = "good.toml"
+pr_body = '''
+<!--
+Threat-Model: N/A (template example text)
+-->
+Fix.
+'''
+changed = ["crates/candor-x/src/lib.rs"]

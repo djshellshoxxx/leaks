@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An unclassified path is trust path.
+expect = ["TL001"]
+messages = ["T0/T1 change without"]
+extends = "good.toml"
+pr_body = '''
+Fix.
+'''
+changed = ["new-thing.bin"]

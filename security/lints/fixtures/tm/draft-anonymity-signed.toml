@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A draft that carries an anonymity signature.
+expect = ["TM001"]
+messages = ["a draft must list Approvals: none"]
+extends = "good-draft.toml"
+
+[[replace]]
+file = "security/threat-model/features/draft.md"
+old = '''
+Approvals: none (Security Lead: pending)'''
+new = '''
+Approvals: none; Anonymity Reviewer: x 2026-01-01'''

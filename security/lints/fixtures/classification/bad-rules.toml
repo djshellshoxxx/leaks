@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Catch-all, stale rule and a nested downgrade.
+expect = ["CL002", "CL004", "CL005", "CL007"]
+extends = "good.toml"
+
+[files]
+"security/classification.toml" = '''
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-app/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "clippy.toml"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "crates/"
+tier = "T2"
+reason = "fixture"
+[[rule]]
+path = "gone/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "crates/candor-core/src/"
+tier = "T2"
+reason = "fixture"
+'''

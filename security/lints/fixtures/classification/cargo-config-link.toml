@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A linked config file is not the file that was reviewed.
+expect = ["LW001"]
+messages = ['linked lint or cargo configuration: .cargo/config.toml']
+extends = "good.toml"
+
+[symlinks]
+".cargo/config.toml" = "../security/cargo.toml"
+
+[files]
+"security/cargo.toml" = '''
+[build]
+'''
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+reason = "fixture"
+'''

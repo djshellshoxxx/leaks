@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Duplicate, unnamed, non-boolean and unevidenced entries, and an unknown crate.
+expect = ["R2002"]
+messages = ["entry: 'C-1'", "entry: None", "entry: 'C-nobool'", "entry: 'C-noevidence'",
+    'C-1 names unknown crate candor-gone']
+extends = "good.toml"
+
+[files]
+"security/rule-of-2.toml" = '''
+[[component]]
+id = "C-1"
+crates = ["candor-core", "candor-app", "candor-memlock", "candor-gone"]
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "x"
+[[component]]
+id = "C-1"
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "x"
+[[component]]
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "x"
+[[component]]
+id = "C-nobool"
+untrusted_input = "no"
+memory_unsafe = false
+high_privilege = false
+evidence = "x"
+[[component]]
+id = "C-noevidence"
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+'''

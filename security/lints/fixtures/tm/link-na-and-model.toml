@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A model link and N/A together.
+expect = ["TL002"]
+messages = ["do not combine"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+Threat-Model: N/A (comment typo only)
+'''
+changed = ["crates/candor-x/src/lib.rs"]

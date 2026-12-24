@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Link to a file that is not a model.
+expect = ["TL003"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: docs/a.md
+'''
+changed = ["crates/candor-x/src/lib.rs"]

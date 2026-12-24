@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Approved link covering the change.
+expect = []
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["crates/candor-x/src/lib.rs"]

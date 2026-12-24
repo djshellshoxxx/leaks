@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Outer allow on an impl block.
+expect = ["LW004"]
+messages = ['allows clippy::expect_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+struct S;
+#[expect(clippy::expect_used)]
+impl S {}
+'''

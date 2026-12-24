@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Only companion files, none covered.
+expect = ["TM008"]
+messages = ["Cargo.lock is outside"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["Cargo.lock"]

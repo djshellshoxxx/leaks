@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# No malicious server case.
+expect = ["TM003"]
+messages = ["malicious insider"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+ADR-027 malicious server'''
+new = '''
+a malicious server'''

@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Rule of 2 table (IMPL-00 §4; IMP-STD-024): no component may combine all of
+#   untrusted_input  - parses or processes bytes chosen by an outside party,
+#   memory_unsafe    - that input is parsed or handled by a program or parser
+#                      written in C or C++. Two things are not counted here: Rust
+#                      crates that contain `unsafe` (memory-unsafe-inventory.md),
+#                      and C or assembly that only computes a primitive over
+#                      blocks (BLAKE3). The second is listed per component in
+#                      c_or_asm_linked, and is a reading of IMP-STD-024 that no
+#                      Security Lead has accepted (see open_issue),
+#   high_privilege   - runs unsandboxed or as root, or holds (even only while a
+#                      session lasts) long-term keys that open other people's data.
+# Checked by security/lints/classification_lint.py: no all-three row; every crate
+# listed; a row with untrusted_input, high_privilege and c_or_asm_linked must
+# record an open_issue. "status" says whether the component exists as a running process: most
+# do not yet, so those rows are design requirements, not measured facts. The
+# ldd/nm link check for C-07 (IMPL-00) cannot run until a sealer binary exists.
+
+schema = 1
+
+[[component]]
+id = "C-05"
+name = "C-tor onion service"
+crates = []
+status = "configured, not packaged"
+untrusted_input = true
+memory_unsafe = true
+high_privilege = false
+evidence = "deploy/intake/torrc, deploy/intake/systemd/tor@candor-intake.service (own uid, sandboxed)"
+
+[[component]]
+id = "C-06"
+name = "Source web service"
+crates = ["candor-intake-web", "candor-source-ui"]
+status = "library; no daemon binary"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-intake-web/src/http.rs, proxy.rs, hardening.rs (Landlock)"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+
+[[component]]
+id = "C-07"
+name = "Intake sealer"
+crates = ["candor-sealer"]
+status = "library; no daemon binary"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-sealer/src/server/seal.rs (open_reply): derives a source's private keys from the passphrase and decrypts that source's stored replies while the session is live; hardening.rs"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+open_issue = "BLAKE3 C/assembly processes outside bytes in a high-privilege component. Under a strict reading of IMP-STD-024 this is all three properties. Enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
+id = "C-08"
+name = "Intake store"
+crates = ["candor-intake-store"]
+status = "library; no daemon binary"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-intake-store/src/server/mod.rs (SO_PEERCRED roles), proto/mod.rs"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+
+[[component]]
+id = "C-09"
+name = "Intake relay"
+crates = ["candor-relay"]
+status = "validation library only"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-relay/src/lib.rs, auth.rs"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+
+[[component]]
+id = "C-10"
+name = "Case service and authorization"
+crates = ["candor-case", "candor-authz", "candor-auth", "candor-worker", "candor-retention", "candor-ekv"]
+status = "in-memory models; no daemon"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-case/src/service.rs, crates/candor-authz/src/pdp.rs; EKV is a prototype, its production form holds case keys and must be re-assessed"
+
+[[component]]
+id = "C-11"
+name = "candor-core library"
+crates = ["candor-core"]
+status = "library linked into other components"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-core/src/header.rs, record.rs; privilege is that of the host process"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+
+[[component]]
+id = "C-12"
+name = "PostgreSQL (case and intake databases)"
+crates = ["candor-case-db"]
+status = "schema only"
+untrusted_input = true
+memory_unsafe = true
+high_privilege = false
+evidence = "crates/candor-case-db/migrations/0001_case_schema.sql; receives ciphertext and bounded parameters"
+
+[[component]]
+id = "C-15-webview"
+name = "Candor Desk webview"
+crates = []
+status = "not built (design requirement)"
+untrusted_input = true
+memory_unsafe = true
+high_privilege = false
+evidence = "27 §9: the webview process must hold no keys; isolation pattern and IPC allow-list"
+
+[[component]]
+id = "C-15-core"
+name = "Candor Desk native core"
+crates = []
+status = "not built (design requirement)"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "holds member private keys; must not link C/C++ parsers; documents open only in C-17"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]
+open_issue = "BLAKE3 C/assembly processes outside bytes in a high-privilege component. Under a strict reading of IMP-STD-024 this is all three properties. Enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
+id = "C-17"
+name = "Evidence viewer"
+crates = []
+status = "not built (design requirement)"
+untrusted_input = true
+memory_unsafe = true
+high_privilege = false
+evidence = "ADR-012: disposable network-less VM"
+
+[[component]]
+id = "C-23"
+name = "Notification service"
+crates = ["candor-notify"]
+status = "queue and template library"
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-notify/src/lib.rs"
+
+[[component]]
+id = "C-24"
+name = "Audit log"
+crates = ["candor-log"]
+status = "library; no service"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-log/src/chain.rs; the writer holds the checkpoint signing key"
+
+[[component]]
+id = "deploy-check"
+name = "Host configuration reader"
+crates = ["candor-safe-read"]
+status = "binary"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-safe-read/src/main.rs, deploy/tools/config-check.sh (run by an administrator)"
+
+[[component]]
+id = "hardening"
+name = "Process hardening shim"
+crates = ["candor-memlock"]
+status = "library"
+untrusted_input = false
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-memlock/src/sys.rs (Rust unsafe, no input parsing)"
+
+[[component]]
+id = "safefs"
+name = "Safe filesystem and archive library"
+crates = ["candor-safefs"]
+status = "library"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = false
+evidence = "crates/candor-safefs/src/archive/ (hostile archives, Rust decoders)"
+c_or_asm_linked = ["blake3 (compression routines only; no parser)"]

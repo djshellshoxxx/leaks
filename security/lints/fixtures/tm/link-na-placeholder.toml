@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# N/A with the template placeholder.
+expect = ["TL002"]
+messages = ["reason of at least three"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: N/A (<the real reason>)
+'''
+changed = ["crates/candor-x/src/lib.rs"]

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Root clippy.toml removed.
+expect = ["CL005", "LW006"]
+messages = ['root clippy.toml is missing']
+extends = "good.toml"
+no_clippy = true

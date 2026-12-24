@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# unsafe code in an ordinary crate.
+expect = ["US002"]
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+pub fn f() {
+    unsafe { g() }
+}
+'''

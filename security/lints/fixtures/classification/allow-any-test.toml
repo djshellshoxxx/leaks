@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# cfg(any(test, ..)) is also compiled without tests.
+expect = ["LW004"]
+messages = ['allows clippy::todo']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+#[cfg(any(test, feature = "x"))]
+mod m {
+    #![allow(clippy::todo)]
+}
+'''

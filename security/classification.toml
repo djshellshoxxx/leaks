@@ -1,0 +1,310 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Code classification (27 §4; SDL-004; IMP-RM0-003; IMPL-RM0 step 0.3).
+# Checked by security/lints/classification_lint.py. A file that matches no rule fails.
+# A path ending in "/" covers its subtree; any other path is one file. The longest
+# match wins, and a nested rule may only raise the tier. Every crate needs its own
+# "crates/<name>/" rule: there is deliberately no "crates/" or root catch-all.
+# Changes need 2 approvals including the Security Lead (27 §11.1).
+# Status: engineering draft, not yet approved by a Security Lead (role unstaffed).
+
+schema = 1
+
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+component = "C-11"
+reason = "primitive wrappers, envelope/record formats, key schedule"
+
+[[rule]]
+path = "crates/candor-sealer/"
+tier = "T0"
+component = "C-07"
+reason = "Intake Sealer internals; live source plaintext; KD snapshot verification"
+
+[[rule]]
+path = "crates/candor-safefs/"
+tier = "T0"
+component = "C-11/safefs"
+reason = "27 §4 names candor-safefs"
+
+[[rule]]
+path = "crates/candor-ekv/"
+tier = "T0"
+component = "EKV"
+reason = "per-case key storage and destruction (prototype)"
+
+[[rule]]
+path = "crates/candor-memlock/"
+tier = "T0"
+component = "hardening"
+reason = "only crate allowed to use unsafe (27 §12.1)"
+
+[[rule]]
+path = "crates/candor-auth/"
+tier = "T1"
+component = "C-21"
+reason = "session primitives"
+
+[[rule]]
+path = "crates/candor-authz/"
+tier = "T1"
+component = "C-22"
+reason = "authorization engine"
+
+[[rule]]
+path = "crates/candor-case/"
+tier = "T1"
+component = "C-10"
+reason = "case service core"
+
+[[rule]]
+path = "crates/candor-case-db/"
+tier = "T1"
+component = "C-12"
+reason = "case database schema, migrations, access layer"
+
+[[rule]]
+path = "crates/candor-intake-store/"
+tier = "T1"
+component = "C-08"
+reason = "intake store"
+
+[[rule]]
+path = "crates/candor-intake-web/"
+tier = "T1"
+component = "C-06"
+reason = "source-facing request handling"
+
+[[rule]]
+path = "crates/candor-log/"
+tier = "T1"
+component = "C-24"
+reason = "audit log and logging suppression"
+
+[[rule]]
+path = "crates/candor-notify/"
+tier = "T1"
+component = "C-23"
+reason = "notification templates and queue"
+
+[[rule]]
+path = "crates/candor-relay/"
+tier = "T1"
+component = "C-09"
+reason = "relay validation and authentication"
+
+[[rule]]
+path = "crates/candor-retention/"
+tier = "T1"
+component = "retention"
+reason = "disposal state machine"
+
+[[rule]]
+path = "crates/candor-safe-read/"
+tier = "T1"
+component = "C-05/deploy"
+reason = "host config-check reader used on intake hosts"
+
+[[rule]]
+path = "crates/candor-source-ui/"
+tier = "T1"
+component = "C-06"
+reason = "source UI (anonymity review)"
+
+[[rule]]
+path = "crates/candor-worker/"
+tier = "T1"
+component = "C-10"
+reason = "retention and job scheduling logic"
+
+[[rule]]
+path = ".github/"
+tier = "T1"
+component = "C-31"
+reason = "build and release workflows"
+
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+component = "C-31"
+reason = "checked-in build flags (IMPL-00 §4.1); none yet"
+
+[[rule]]
+path = "scripts/"
+tier = "T1"
+component = "C-31"
+reason = "build, gate and release scripts"
+
+[[rule]]
+path = "tools/"
+tier = "T1"
+component = "C-31"
+reason = "CI gate lints"
+
+[[rule]]
+path = "deploy/"
+tier = "T1"
+component = "C-05"
+reason = "intake host configuration and config gates"
+
+[[rule]]
+path = "supply-chain/"
+tier = "T1"
+component = "C-31"
+reason = "cargo-vet store"
+
+[[rule]]
+path = "security/"
+tier = "T1"
+component = "SDL"
+reason = "security policy files; classification.toml changes need 2 approvals (27 §11.1)"
+
+[[rule]]
+path = "Cargo.toml"
+tier = "T1"
+component = "C-31"
+reason = "workspace lints and release profile"
+
+[[rule]]
+path = "Cargo.lock"
+tier = "T1"
+component = "C-31"
+reason = "dependency pins"
+
+[[rule]]
+path = "clippy.toml"
+tier = "T1"
+component = "C-31"
+reason = "workspace lint bans"
+
+[[rule]]
+path = "deny.toml"
+tier = "T1"
+component = "C-31"
+reason = "dependency policy"
+
+[[rule]]
+path = "rust-toolchain.toml"
+tier = "T1"
+component = "C-31"
+reason = "toolchain pin"
+
+[[rule]]
+path = "Makefile"
+tier = "T1"
+component = "C-31"
+reason = "gate entry points"
+
+[[rule]]
+path = ".dco-epoch"
+tier = "T1"
+component = "C-31"
+reason = "DCO gate input"
+
+[[rule]]
+path = "rustfmt.toml"
+tier = "T2"
+component = "dev"
+reason = "formatting only"
+
+[[rule]]
+path = ".editorconfig"
+tier = "T2"
+component = "dev"
+reason = "editor settings"
+
+[[rule]]
+path = ".gitignore"
+tier = "T2"
+component = "dev"
+reason = "ignore list"
+
+[[rule]]
+path = "docs/"
+tier = "T2"
+component = "docs"
+reason = "documentation"
+
+[[rule]]
+path = "specs/"
+tier = "T2"
+component = "docs"
+reason = "specifications"
+
+[[rule]]
+path = "process/"
+tier = "T2"
+component = "docs"
+reason = "engineering process records"
+
+[[rule]]
+path = "research/"
+tier = "T2"
+component = "docs"
+reason = "research notes"
+
+[[rule]]
+path = "skills/"
+tier = "T2"
+component = "dev"
+reason = "agent instructions; never ships"
+
+[[rule]]
+path = "branding/"
+tier = "T2"
+component = "docs"
+reason = "brand assets"
+
+[[rule]]
+path = "LICENSES/"
+tier = "T2"
+component = "docs"
+reason = "licence texts"
+
+[[rule]]
+path = "LICENSE"
+tier = "T2"
+component = "docs"
+reason = "licence text"
+
+[[rule]]
+path = "AGENTS.md"
+tier = "T2"
+component = "docs"
+reason = "contributor instructions"
+
+[[rule]]
+path = "CDL-BRANDING.md"
+tier = "T2"
+component = "docs"
+reason = "brand notes"
+
+[[rule]]
+path = "CODE_OF_CONDUCT.md"
+tier = "T2"
+component = "docs"
+reason = "community"
+
+[[rule]]
+path = "CONTRIBUTING.md"
+tier = "T2"
+component = "docs"
+reason = "community"
+
+[[rule]]
+path = "GOVERNANCE.md"
+tier = "T2"
+component = "docs"
+reason = "governance"
+
+[[rule]]
+path = "README.md"
+tier = "T2"
+component = "docs"
+reason = "overview"
+
+[[rule]]
+path = "SECURITY.md"
+tier = "T2"
+component = "docs"
+reason = "disclosure policy"

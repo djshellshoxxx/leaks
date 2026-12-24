@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A dependency bump without a proof-tcb update.
+expect = ["PT001"]
+extends = "good.toml"
+
+[files]
+"security/proof-tcb.toml" = '''
+[[dep]]
+name = "blake3"
+version = "1.8.1"
+used_for = "x"
+verified = "none"
+modelled = "none"
+admitted = "all"
+arch_fallbacks = "none"
+'''

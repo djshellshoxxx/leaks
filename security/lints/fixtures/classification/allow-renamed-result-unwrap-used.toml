@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A renamed lint name that rustc still honours.
+expect = ["LW004"]
+messages = ['lib.rs:1 allows clippy::unwrap_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+#![allow(clippy::result_unwrap_used)]
+'''

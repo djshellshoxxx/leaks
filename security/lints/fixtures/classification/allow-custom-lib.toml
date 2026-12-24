@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Custom [lib] path with a crate-wide allow.
+expect = ["LW004"]
+messages = ['tests/lib.rs:1 allows clippy::unwrap_used']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+[lib]
+path = "tests/lib.rs"
+'''
+"crates/candor-app/tests/lib.rs" = '''
+#![allow(clippy::unwrap_used)]
+'''

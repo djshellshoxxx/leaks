@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Crates that may contain first-party `unsafe` (27 §12.1; IMPL-00 §4.5; IMPL-RM0 0.3).
+# Checked by security/lints/classification_lint.py: a listed crate must be T0; every
+# other crate must inherit the workspace `unsafe_code = "forbid"` or declare
+# `#![forbid(unsafe_code)]` in each crate root, and must contain no `unsafe` code.
+# Adding an entry is a T0 change (Crypto Reviewer + second approver).
+
+schema = 1
+
+[[crate]]
+name = "candor-memlock"
+reason = "Two operations std cannot express safely (systemd socket hand-over, env removal); see crates/candor-memlock/src/sys.rs"
+spec = "27 §12.1; IMPL-00 §4.5"
+reviewer = "none yet (Crypto Reviewer roster unstaffed)"
+
+# 27 §12.1 also foresees, but nothing below exists yet, so none is allowed today:
+#   - candor-core FFI shim for the FIPS backend (CANDOR-FIPS-1 not implemented);
+#   - platform keystore bindings in C-15 / C-03 (not built).

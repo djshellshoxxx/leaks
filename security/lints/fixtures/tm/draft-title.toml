@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A draft that does not say so in its title.
+expect = ["TM001"]
+messages = ["must say (DRAFT, NOT APPROVED)"]
+extends = "good-draft.toml"
+
+[[replace]]
+file = "security/threat-model/features/draft.md"
+old = '''
+# Threat model: draft (DRAFT, NOT APPROVED)'''
+new = '''
+# Threat model: draft'''

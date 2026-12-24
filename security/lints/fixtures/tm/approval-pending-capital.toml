@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A capitalised Pending is not a name.
+expect = ["TM001"]
+messages = ["Security Lead: <handle>"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Security Lead: fixture-lead'''
+new = '''
+Security Lead: Pending'''

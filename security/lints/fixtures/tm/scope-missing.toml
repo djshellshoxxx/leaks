@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Scope-Paths that does not exist.
+expect = ["TM001"]
+messages = ["must list existing paths"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Scope-Paths: crates/candor-x/'''
+new = '''
+Scope-Paths: crates/candor-zz/'''

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A deploy change outside the model.
+expect = ["TM008"]
+messages = ["deploy/x.conf is outside"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["crates/candor-x/src/lib.rs", "deploy/x.conf"]

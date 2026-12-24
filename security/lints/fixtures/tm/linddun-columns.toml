@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# LINDDUN columns renamed.
+expect = ["TM003"]
+messages = ["LINDDUN: table columns"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| Linkability |'''
+new = '''
+| Links |'''

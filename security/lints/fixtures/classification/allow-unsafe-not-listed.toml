@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Only an allow-listed crate may allow unsafe_code.
+expect = ["LW004"]
+messages = ['allows unsafe_code']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+#![allow(unsafe_code)]
+'''
