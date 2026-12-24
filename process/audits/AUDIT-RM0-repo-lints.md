@@ -195,3 +195,119 @@ All PoCs ran on `git archive` copies in a scratch directory, since removed.
 Six Medium findings are open (LNT-01 to LNT-06). The auditor may not accept them.
 
 Gate: FAIL 2026-12-24 a4a94b59c4673999d505ac8e64592b1d47cdc43e (AUD-RM0-LNT-01, -02, -03, -04, -05, -06)
+
+---
+
+## Re-test round 1, 2026-12-24
+
+Independent AI-assisted internal review (separate agent context, same model family as the builder and fixer; none of this code written by the re-tester). Not a human or external audit.
+
+- Re-tested commit: `77a57f45949201d381546eb91a245930f072e24b` (fixes `ec9b692`, `8afc8e5`, `77a57f4`). Base: `67de812fd0004fe492a3ddf657a50fabea48b529`.
+- Scope: every line changed since `a4a94b5` in `tools/`, `docs/CI-QUALIFICATION-RUNBOOK.md` and `crates/candor-log/README.md`. More than 30 % of the unit changed, so the attacker goals were re-run (checklist §G.7).
+- Tools: Python 3.13.18, rustc/cargo 1.94.1. No Rust source, crate manifest, `Cargo.lock`, `deny.toml`, `.github/` or `supply-chain/` change since base (`git diff --name-only`), so clippy, `cargo test`, PG suites, deny, vet and geiger were **not run**.
+- Summary: all six Mediums fixed. Open: **Critical 0, High 0, Medium 0, Low 7, Info 2.**
+
+### R1. Commands on the re-tested commit
+
+| Command | Result |
+|---|---|
+| `license_boundary_lint.py` | rc 0; 24 crates, 478 files, 0 errors, 9 deviations |
+| `claims_lint.py` | rc 0; 275 files, 0 errors, 141 allow-listed, 1 debt |
+| `test_map.py` | rc 0; mention lists identical to the `a4a94b5` tool on the same tree |
+| `unittest discover -s tools/tests`; `--self-test` of each | 67 OK; 39, 16, 12 OK |
+| `traceability.py`, `constants_lint.py` | 2434 requirements, 0 errors; 46 constants, 0 conflicts |
+| `lint-safefs.sh`, `lint-logging.sh` | OK (147 files, 17 manifests); ok (156 files) |
+| each lint three times | identical output |
+| new claims lint on the base commit | rc 1; all false claims removed by this unit are reported |
+
+### R2. Prior findings
+
+Every PoC of section 3 was run again on a `git archive` copy.
+
+| ID | Sev | Status | Evidence |
+|---|---|---|---|
+| LNT-01 | Medium | Fixed (`8afc8e5`) | 5 PoC lines, 3 exempt paths and the README sentence with "with no open findings": all rc 1. Residual wording gaps: LNT-14, LNT-15 |
+| LNT-02 | Medium | Fixed (`ec9b692`) | `apps/desk` MIT, `ee/candor-ee`, `[lib] path` outside: rc 1. Variants rc 1: nested manifest, `members = ["."]`, build script (string and list), `[[bin]]` into another crate, manifest under `target/`. Residual: LNT-16 |
+| LNT-03 | Medium | Fixed (`ec9b692`) | `src/artifacts`, `src/target`, `a.js`, second SPDX line: rc 1. `config-check.manifest` listed as debt |
+| LNT-04 | Medium | Fixed (`ec9b692`) | `.cargo/config.toml` patch and fuzz patch: rc 1 |
+| LNT-05 | Medium | Fixed (`8afc8e5`) | 7 PoC strings and about 60 further forms (entities, comments, attributes, quotes, `concat!`, escapes, zero-width, full-width) tried; the misses are run-time text, look-alike letters or constructed Markdown |
+| LNT-06 | Medium | Fixed (`8afc8e5`) | 70 inputs of 510 KiB: slowest 1.98 s CPU |
+| LNT-07 | Low | Fixed (`ec9b692`) | valid inheritance rc 0; reverse rc 1 |
+| LNT-08 | Low | Fixed (`ec9b692`) | five ids, `clarify`, `private.ignore`: rc 1. See LNT-20 |
+| LNT-09 | Low | Fixed (`8afc8e5`, `77a57f4`) | empty tree, deleted areas, linked directories: rc 2 |
+| LNT-10 | Low | Fixed (`77a57f4`) | three PoCs: not credited |
+| LNT-11 | Low | Fixed | the prior survivors re-created here are all killed. New survivors: LNT-18 |
+| LNT-12 | Low | **Open** (text only) | descriptions and `SECURITY.md` are scanned. `crates/candor-safefs/Cargo.toml:4` still says "audited"; printed as DEBT; needs the crate owner |
+| LNT-13 | Info | **Open** (wiring only) | wrong TOML types no longer give a traceback. Lints are still not in the Makefile or CI. Remaining tracebacks: LNT-19 |
+
+Tests since base: none removed, no assertion weakened. One count changed 2 to 3 (stale entry now also reported, stricter). All 16 original seeded hits remain in the expected set.
+
+### R3. New findings
+
+#### AUD-RM0-LNT-14: some qualifiers and one ALLOW entry excuse a completed audit
+- Severity: Low (checklist §E: overly broad lint allow; needs new wording that also passes review)
+- Location: `tools/claims_rules.py:63-67` (`_NEEDS_BEFORE`, `_UNTIL_BEFORE`), `:73-75`, `:128-131`; `tools/claims_allow.py:31`
+- PoC, each 0 errors: "Release was blocked until an independent audit was completed."; "Obtain independent audit reports from our website."; "Every release requires an independent security audit, which Candor passed in May."; "Every component requires an independent audit and has one.". The first two are **regressions**: the `a4a94b5` lint reported them. `docs/index.html` row "External cryptography review" with the next cell changed to "Passed, no findings": 0 errors, because the ALLOW reason depends on a cell that is not checked.
+- Fix recommendation: accept `until` only with `is/are/has been`; accept `obtain` only as `obtain an`; reject `requires/needs` when `which`, `and has` or `passed` follows; tie the table label to the text of its row.
+- Status: Open
+
+#### AUD-RM0-LNT-15: ordinary forms of the listed assurance claims are not matched
+- Severity: Low (same reason; no such false text in the tree today, checked with grep)
+- Location: `tools/claims_rules.py:22`, `:26`, `:32-34`, `:59-60`; docstring of `tools/claims_lint.py`
+- PoC, each 0 errors: "Built; security audit: passed" in the status table; "Security audit (passed)"; "All audits were passed."; "Candor underwent an independent, professional security audit."; "Every component is reviewed by independent experts."; "A 3rd-party audit found no issues."; "Your anonymity is guaranteed."; "Candor guarantees your complete anonymity.". `deploy/README.md` is not scanned and not named under "Not scanned".
+- Fix recommendation: allow `[:(]` or a dash between `audit` and `pass*`; a comma after `independent`; `3rd`; `review* by independent/external`; both word orders for `anonymity ... guarantee*`. Add fixtures. Name `deploy/` in the docstring or scan it.
+- Status: Open
+
+#### AUD-RM0-LNT-16: `#[path]` and `include!` can still leave the crate
+- Severity: Low (deliberate obfuscation; the target must sit in an exempt directory)
+- Location: `tools/cargo_tree.py:31-33` (`PATH_ATTRIBUTE`, `INCLUDE`), `:127-140`
+- PoC, all accepted by rustc 1.94.1, lint rc 0 with `docs/x.rs` under BUSL-1.1: `include !("...")`; `include!/**/("...")`; `#[path = /* */ "..."]`; `#[r#path = "..."]`; `#[cfg_attr(all(), doc = "]", path = "...")]`; `#[path = $p]` in a macro; inner `#![path = "..."]`; an included `a.inc` that holds the `#[path]`.
+- Fix recommendation: blank comments first (`rust_regions.mask` finds them); report every `path =` attribute and `include` macro that is not a plain literal; read included files too. Or state the limit in the docstring.
+- Status: Open
+
+#### AUD-RM0-LNT-17: ALLOW accepts ten sentences that call internal audits "independent"
+- Severity: Low
+- Location: `tools/claims_allow_logs.py:41,44,48,53,61,74,88,107,113,117`
+- Description: for example "Existing independent audit context: process/audits/AUDIT-RM1-safefs-log.md" and "The repository's independent security reviews remain binding". The same wording was corrected as false in the runbook and in `crates/candor-log/README.md`. Here it is accepted without notice, with the reason "no claim about Candor". `docs/` is the planned Pages source.
+- Fix recommendation: correct the ten sentences, or move them to DEBT so that they are printed.
+- Status: Open
+
+#### AUD-RM0-LNT-18: 16 of 118 mutations survive
+- Severity: Low
+- Location: `tools/tests/`
+- Description: 99 killed, 19 survived, 3 of them equivalent. The fixer's "one test per rule and bound" is not met. Survivors: `.deny.toml`; `TypeError`/`ValueError` mapping to exit 2; `HEADER_LINES`; stale `HEADER_DEBT` warning; NFKC; combining characters; link targets; Rust continuation inside a word; `SPACED_TAGS`; unclosed comment followed by another kind; `outside`; `audit/`; the negation count for `no ... audit`; `SKIP_DIRS`; `SELF`; start of a `#![cfg(test)]` region. All of these work today.
+- Fix recommendation: one test each.
+- Status: Open
+
+#### AUD-RM0-LNT-19: one quadratic scan and three tracebacks remain
+- Severity: Low (fails closed; `test_map.py` is a report)
+- Location: `tools/rust_regions.py:76-82` (`_block_end` copies the rest of the file each time); `tools/claims_text.py:134`; `tools/lint_io.py` callers
+- PoC: `#![cfg(test)]}` repeated to 2 MiB: 14.4 s, though the docstring says "Linear in the input". `&#` with 5000 digits in a document: `ValueError`, rc 1. 20000 nested TOML arrays in a manifest: `RecursionError`, rc 1. Documented: rc 2.
+- Fix recommendation: use `finditer(code, pos)` of a compiled pattern; map `ValueError` and `RecursionError` to `CannotCheck`.
+- Status: Open
+
+#### AUD-RM0-LNT-20: observations
+- Severity: Info
+- `deny.toml` `[graph]`: `all-features = false`, a shorter `targets` list and `exclude-dev` are not reported. They can hide dependencies from cargo-deny.
+- `.cargo/config.toml` `build.rustc-wrapper` and `rustflags = ["--extern", ...]` are not reported and do not change `Cargo.lock`.
+- A second SPDX line after a word or after more than 8 punctuation characters is not seen. Files in exempt directories (`docs/`, `process/`, `skills/`) are not checked for a conflicting header.
+- Status: Open
+
+### R4. Attacker goals
+
+| Goal | Result |
+|---|---|
+| G1 false audit claim back | Reported sentences and near edits refuted; other wording: LNT-14, LNT-15 |
+| G2 non-AGPL crate unnoticed | Refuted |
+| G3 BUSL source unnoticed | Refuted except by obfuscation: LNT-16 |
+| G4 substitute a dependency | Refuted for patch, replace, source, paths and lock entries; LNT-20 |
+| G5 to G7 | Refuted, as before |
+| G8 stall the gate | Refuted for both gates; report tool: LNT-19 |
+| G9 pass by scanning nothing | Refuted |
+| G10 false test credit | Refuted for the reported cases |
+
+### R5. Gate
+
+No Critical, High or Medium finding is open. LNT-14 to LNT-19 should be closed before the lints become a required CI check.
+
+Gate: PASS 2026-12-24 77a57f45949201d381546eb91a245930f072e24b
