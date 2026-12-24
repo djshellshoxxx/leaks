@@ -14,7 +14,7 @@ publish.workspace = true
 candor-core = { path = "../candor-core" }
 fluent-syntax = { version = "=0.12.0", default-features = false }
 serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
-toml = { version = "=1.1.6", default-features = false, features = ["std", "serde", "parse"] }
+serde_json = { version = "=1.0.149", default-features = false, features = ["std"] }
 unicode-normalization = { version = "=0.1.24", default-features = false }
 
 [dev-dependencies]

@@ -296,7 +296,7 @@ dependencies = [
  "fluent-syntax",
  "proptest",
  "serde",
- "toml",
+ "serde_json",
  "unicode-normalization",
 ]
 

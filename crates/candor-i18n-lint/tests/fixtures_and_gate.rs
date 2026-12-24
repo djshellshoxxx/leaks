@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use candor_i18n_lint::input::{Catalogs, load};
-use candor_i18n_lint::{LocaleInput, Reason, Report, Severity, lint, skeleton};
+use candor_i18n_lint::{LocaleInput, MAX_MANIFEST_BYTES, Reason, Report, Severity, lint, skeleton};
 
 fn fixtures(name: &str) -> Catalogs {
     let dir = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -26,11 +26,11 @@ fn run(c: &Catalogs) -> Report {
 /// Fills every identity of a skeleton: a translator, two reviewers and the content owner.
 fn approve(template: &str) -> String {
     template
-        .replace("translator = \"\"", "translator = \"t.one\"")
-        .replace("reviewers = []", "reviewers = [\"r.one\", \"r.two\"]")
+        .replace(r#""translator": """#, r#""translator": "t.one""#)
+        .replace(r#""reviewers": []"#, r#""reviewers": ["r.one", "r.two"]"#)
         .replace(
-            "back_translation_by = \"\"",
-            "back_translation_by = \"owner\"",
+            r#""back_translation_by": """#,
+            r#""back_translation_by": "owner""#,
         )
 }
 
@@ -183,49 +183,51 @@ fn referenced_term_changes_invalidate_approval() {
 fn approval_rules() {
     let (c, fr) = french();
     let good = fr.approvals.clone().unwrap();
-    let two = "reviewers = [\"r.one\", \"r.two\"]";
-    let owner = "back_translation_by = \"owner\"";
+    let two = r#""reviewers": ["r.one", "r.two"]"#;
+    // With the preceding comma, so that removing the field leaves valid JSON.
+    let owner = ",\n      \"back_translation_by\": \"owner\"";
     for (from, to, why) in [
         (
             two,
-            "reviewers = [\"r.one\"]",
+            r#""reviewers": ["r.one"]"#,
             "not enough independent reviewers",
         ),
         (
             two,
-            "reviewers = [\"r.one\", \"R.One\"]",
+            r#""reviewers": ["r.one", "R.One"]"#,
             "not enough independent reviewers",
         ),
         (
             two,
-            "reviewers = [\"r.one\", \"t.one\"]",
+            r#""reviewers": ["r.one", "t.one"]"#,
             "the translator cannot be a reviewer",
         ),
         (
             two,
-            "reviewers = [\"r.one\", \"r.tw\u{043E}\"]",
+            "\"reviewers\": [\"r.one\", \"r.tw\u{043E}\"]",
             "invalid reviewer identity",
         ),
         (
             two,
-            "reviewers = [\"r.one\", \"r.one \"]",
+            r#""reviewers": ["r.one", "r.one "]"#,
             "invalid reviewer identity",
         ),
         (
             owner,
-            "back_translation_by = \"t.one\"",
+            ",\n      \"back_translation_by\": \"t.one\"",
             "no independent back-translation check",
         ),
         (owner, "", "no independent back-translation check"),
         (
-            "translator = \"t.one\"",
-            "translator = \"\"",
+            r#""translator": "t.one""#,
+            r#""translator": """#,
             "no valid translator",
         ),
     ] {
         // Change only the Tier-0 entry (it is the last one, after the critical entry).
-        let at = good.find("key = \"warn-network\"").expect("tier0 entry");
+        let at = good.find(r#""key": "warn-network""#).expect("tier0 entry");
         let (head, tail) = good.split_at(at);
+        assert!(tail.contains(from), "{from}\n{good}");
         let mut locale = fr.clone();
         locale.approvals = Some(format!("{head}{}", tail.replacen(from, to, 1)));
         let report = lint("source-ui", &c.source, &[locale]);
@@ -233,31 +235,126 @@ fn approval_rules() {
     }
 }
 
+/// Every manifest must be refused as a whole: `bad-manifest` and a disabled locale.
+#[track_caller]
+fn refused(c: &Catalogs, fr: &LocaleInput, manifest: String) {
+    assert_ne!(Some(&manifest), fr.approvals.as_ref(), "not edited");
+    let mut locale = fr.clone();
+    locale.approvals = Some(manifest);
+    let report = lint("source-ui", &c.source, &[locale]);
+    assert!(
+        report.findings.iter().any(|f| f.code == "bad-manifest"),
+        "{report}"
+    );
+    assert!(!report.locales[0].enabled, "{report}");
+}
+
+/// `good` with its first entry listed twice.
+fn repeat_first_entry(good: &str) -> String {
+    let close = "\n    }";
+    let (before, rest) = good.split_once("    {").expect("entry");
+    let (entry, after) = rest.split_once(close).expect("entry end");
+    format!("{before}    {{{entry}{close},\n    {{{entry}{close}{after}")
+}
+
 #[test]
 fn bad_manifests_approve_nothing() {
     let (c, fr) = french();
     let good = fr.approvals.clone().unwrap();
-    let repeated = format!(
-        "{good}{}",
-        &good[good.find("\n[[string]]").expect("entry")..]
-    );
     for manifest in [
-        good.replace("format = 1", "format = 2"),
-        good.replace("locale = \"fr\"", "locale = \"de\""),
-        good.replace("surface = \"source-ui\"", "surface = \"desk\""),
-        good.replace("reviewers =", "approved = true\nreviewers ="),
-        "not toml [".to_owned(),
-        repeated,
+        good.replace(r#""format": 1"#, r#""format": 2"#),
+        good.replace(r#""format": 1"#, r#""format": 1.0"#),
+        good.replace(r#""locale": "fr""#, r#""locale": "de""#),
+        good.replace(r#""surface": "source-ui""#, r#""surface": "desk""#),
+        // Unknown fields, at both levels.
+        good.replace(r#""reviewers":"#, r#""approved": true, "reviewers":"#),
+        good.replace(r#""format": 1"#, r#""approved": true, "format": 1"#),
+        // Null is not an empty value.
+        good.replacen(r#""translator": "t.one""#, r#""translator": null"#, 1),
+        // Not strict JSON.
+        "not json [".to_owned(),
+        String::new(),
+        format!("# comment\n{good}"),
+        format!("{good}{{}}"),
+        good.replacen("\"t.one\",", "\"t.one\",,", 1),
+        good.replace("\n  ]\n}", ",\n  ]\n}"),
+        "[".repeat(100_000),
+        format!(r#"{{"format": {}"#, "[".repeat(100_000)),
     ] {
-        let mut locale = fr.clone();
-        locale.approvals = Some(manifest);
-        let report = lint("source-ui", &c.source, &[locale]);
-        assert!(
-            report.findings.iter().any(|f| f.code == "bad-manifest"),
-            "{report}"
-        );
-        assert!(!report.locales[0].enabled, "{report}");
+        refused(&c, &fr, manifest);
     }
+}
+
+#[test]
+fn a_key_listed_twice_approves_nothing() {
+    let (c, mut fr) = french();
+    fr.approvals = fr.approvals.as_deref().map(repeat_first_entry);
+    let report = lint("source-ui", &c.source, &[fr]);
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.code == "bad-manifest" && f.detail == "listed more than once"),
+        "{report}"
+    );
+}
+
+#[test]
+fn duplicate_fields_approve_nothing() {
+    let (c, fr) = french();
+    let good = fr.approvals.clone().unwrap();
+    for (from, to) in [
+        (r#""format": 1"#, r#""format": 1, "format": 1"#),
+        (r#""locale": "fr""#, r#""locale": "de", "locale": "fr""#),
+        // The same name written with an escape.
+        (r#""format": 1"#, r#""format": 1, "form\u0061t": 1"#),
+        (r#""string": ["#, r#""string": [], "string": ["#),
+        (
+            r#""translator": "t.one""#,
+            r#""translator": "t.one", "translator": "t.one""#,
+        ),
+        (r#""reviewers":"#, r#""reviewers": [], "reviewers":"#),
+        (r#""class":"#, r#""class": "ui", "class":"#),
+    ] {
+        refused(&c, &fr, good.replacen(from, to, 1));
+    }
+}
+
+#[test]
+fn arrays_cannot_stand_in_for_objects() {
+    let (c, fr) = french();
+    let hash = "0".repeat(64);
+    let entry =
+        format!(r#"["tier0", "warn-network", "{hash}", "{hash}", "t", ["a", "b"], "o", ""]"#);
+    refused(&c, &fr, r#"[1, "fr", "source-ui", []]"#.to_owned());
+    refused(
+        &c,
+        &fr,
+        format!(r#"{{"format": 1, "locale": "fr", "surface": "source-ui", "string": [{entry}]}}"#),
+    );
+}
+
+#[test]
+fn oversized_manifest_approves_nothing() {
+    let (c, fr) = french();
+    let good = fr.approvals.clone().unwrap();
+    let padding = " ".repeat(MAX_MANIFEST_BYTES - good.len());
+    let mut at_limit = fr.clone();
+    at_limit.approvals = Some(format!("{good}{padding}"));
+    let report = lint("source-ui", &c.source, &[at_limit]);
+    assert!(report.locales[0].enabled, "{report}");
+    refused(&c, &fr, format!("{good}{padding} "));
+}
+
+#[test]
+fn the_class_note_does_not_change_the_gate() {
+    let (c, mut fr) = french();
+    let good = fr.approvals.clone().unwrap();
+    let noted = good.replace(r#""class": "tier0""#, r#""class": "ui""#);
+    assert_ne!(noted, good);
+    fr.approvals = Some(noted.replace(r#""reviewers": ["r.one", "r.two"]"#, r#""reviewers": []"#));
+    let report = lint("source-ui", &c.source, &[fr]);
+    assert_eq!(tier0_reason(&report), "not enough independent reviewers");
 }
 
 #[test]

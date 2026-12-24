@@ -16,7 +16,7 @@ candor-i18n-lint --catalogs DIR [--approvals DIR] [--source en] [--surface sourc
 candor-i18n-lint --catalogs DIR --skeleton LOCALE --report NEW-FILE
 ```
 
-Layout: `DIR/<locale>/*.ftl` and, for approvals, `APPROVALS/<locale>.toml`.
+Layout: `DIR/<locale>/*.ftl` and, for approvals, `APPROVALS/<locale>.json`.
 
 | Exit | Meaning |
 |---|---|
@@ -57,19 +57,33 @@ followed by a path or port is read as a file name, so example file names can be 
 
 ## Approval manifest
 
-```toml
-format = 1
-locale = "fr"
-surface = "source-ui"
-
-[[string]]
-key = "sui-mode-anonymous"
-source_sha256 = "..."        # English message that was reviewed
-translation_sha256 = "..."   # translated message that was approved
-translator = "t.one"
-reviewers = ["r.one", "r.two"]
-back_translation_by = "content.owner"
+```json
+{
+  "format": 1,
+  "locale": "fr",
+  "surface": "source-ui",
+  "string": [
+    {
+      "class": "tier0",
+      "key": "sui-mode-anonymous",
+      "source_sha256": "...",
+      "translation_sha256": "...",
+      "translator": "t.one",
+      "reviewers": ["r.one", "r.two"],
+      "back_translation_by": "content.owner"
+    }
+  ]
+}
 ```
+
+`source_sha256` is the hash of the English message that was reviewed, `translation_sha256` that
+of the translated message that was approved. `class` is an optional note for reviewers; the gate
+takes the class from the English catalog and ignores it.
+
+The file is strict JSON of at most 1 MiB. Comments, trailing commas, data after the closing brace,
+unknown or repeated fields, `null` values and arrays in place of objects make the whole manifest
+`bad-manifest`, as does a key listed twice. JSON has no comments, so the file carries no SPDX
+header.
 
 `--skeleton` writes a template with current hashes and empty identities, which approves
 nothing. Hashes are SHA-256 (through `candor-core`) over the parsed message and every term

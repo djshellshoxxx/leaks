@@ -34,7 +34,7 @@ fn unreadable_input_is_not_a_pass() {
         vec!["--catalogs", "FIX/nope"],
         vec!["--catalogs", "FIX/clean/en"],
         vec!["--catalogs", "FIX/clean", "--source", "de"],
-        // Not a directory of <locale>.toml files.
+        // Not a directory of <locale>.json files.
         vec!["--catalogs", "FIX/clean", "--approvals", "FIX/clean"],
         vec!["--strict"],
     ] {
@@ -54,8 +54,8 @@ fn skeleton_approves_nothing() {
         "unused",
     ]);
     assert_eq!(status, PASSED);
-    assert!(text.contains("key = \"warn-network\""), "{text}");
-    assert!(text.contains("reviewers = []"), "{text}");
+    assert!(text.contains(r#""key": "warn-network""#), "{text}");
+    assert!(text.contains(r#""reviewers": []"#), "{text}");
     assert!(!text.contains("guide-year"), "ui strings need no approval");
 }
 
