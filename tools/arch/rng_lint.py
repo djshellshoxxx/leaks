@@ -63,8 +63,13 @@ CONCAT = re.compile(r"\bconcat\s*!\s*[(\[{]")
 INCLUDE_ALIAS = re.compile(r"\buse\b[^;]*\binclude\s+as\b")
 # A `use` declaration still waiting for its `;`.
 OPEN_USE = re.compile(r"(?:^|[;{}\]]\s*)(?:pub(?:\s*\([^)]*\))?\s+)?use\b(?!\s*<)[^;]*$")
-# After these a `::` starts a path instead of continuing one.
-KEYWORD_ROOT = re.compile(r"\b(use|as|in|return|dyn|impl|where|match|if|else|break|yield|for|mut|ref|move)::")
+# A `::` goes on with a path only after a name or a generic-closing `>`. After a keyword, a
+# lifetime, an arrow, a shift or a comparison it starts one, and the space there is kept:
+# the patterns tell a leading `::rand` from `x::rand` by what stands before it.
+KEYWORDS = "use|as|in|return|dyn|impl|where|match|if|else|break|yield|for|mut|ref|move|while|let|pub"
+PATH_GOES_ON = re.compile(rf"((?<![\w'])(?!(?:{KEYWORDS})\b)\w+|(?<![-=>\s])>)\s+::")
+# The same roots written without the space.
+UNSPACED_ROOT = re.compile(rf"(\b(?:{KEYWORDS})|=>|->|>>)::")
 
 
 # A string literal argument of include! or of `path =`.
@@ -107,9 +112,10 @@ def without_tests(code):
 
 def logical_lines(code):
     """(first line number, text) of `code`, with a path split around `::` and a `use`
-    declaration split over lines joined, and the spaces around `::` removed."""
+    declaration split over lines joined, and the spaces inside a path around `::` removed."""
     def tidy(text):
-        return KEYWORD_ROOT.sub(r"\1 ::", re.sub(r"\s*::\s*", "::", text))
+        text = PATH_GOES_ON.sub(r"\1::", re.sub(r"::\s*", "::", text))
+        return UNSPACED_ROOT.sub(r"\1 ::", text)
 
     start, text = 0, ""
     for number, line in enumerate(code.split("\n"), 1):

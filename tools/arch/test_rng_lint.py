@@ -156,6 +156,24 @@ class RngLint(unittest.TestCase):
         # A local `mod rand` stays usable however the path is laid out.
         self.assertEqual(self.codes("mod rand;\npub use self ::rand :: fill;\nfn g() {\n    rand\n::f(); }\n"), [])
 
+    def test_leading_path_keeps_its_root(self):
+        # A `::rand` after an arrow, a comparison, a shift, a keyword or a lifetime starts a path.
+        for body in ["match n {\n _ => ::rand::random::<u8>(),\n }", "0 => ::rand::fill(b),",
+                     "_ =>\n ::rand::random::<u8>(),", "_ =>::rand::random::<u8>(),",
+                     "a > ::rand::random::<u8>()", "a >> ::rand::random::<u8>()",
+                     "a >>\n ::rand::random::<u8>()", "while ::rand::random() {}",
+                     "while\n ::rand::random() {}"]:
+            self.assertEqual(self.codes(f"pub fn f() {{\n{body}\n}}\n"), ["RN002"], body)
+        for item in ["pub fn g() -> ::rand::rngs::OsRng { todo!() }\n",
+                     "pub fn g() ->::rand::rngs::OsRng { todo!() }\n",
+                     "pub struct S(pub ::rand::rngs::OsRng);\n",
+                     "pub struct S<'a>(&'a ::rand::rngs::OsRng);\n"]:
+            self.assertEqual(self.codes(item), ["RN002"], item)
+        # After a name or a generic-closing `>` the path goes on, so it is not the rand crate.
+        for body in ["self ::rand ::fill(b);", "Foo::<u8> ::rand::f();", "<T as Tr> ::rand::f();",
+                     "crate\n ::rand::fill(b);"]:
+            self.assertEqual(self.codes(f"mod rand;\nfn g() {{\n{body}\n}}\n"), [], body)
+
     def test_c_library_randomness(self):
         for call in ["RAND_bytes(p, n)", "ffi::RAND_priv_bytes(p, n)", "RAND_pseudo_bytes(p, n)",
                      "RAND_bytes_ex(c, p, n, 0)"]:
