@@ -1,0 +1,35 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# tools/arch
+
+Three offline lints (RM0-09, ST-007, ST-008/ST-013). Python 3 standard library; exit code 0 clean, 1 violations, 2 could not check.
+None of them is wired into CI or the Makefile yet.
+
+```sh
+python3 tools/arch/arch_lint.py                          # dependency direction, trust tiers
+python3 tools/arch/rng_lint.py                           # randomness source
+CARGO_BUILD_JOBS=2 python3 tools/arch/lint_fixtures.py   # needs cargo and the pinned clippy
+CARGO_BUILD_JOBS=2 python3 -m unittest discover -s tools/arch
+```
+
+## arch_lint.py
+
+Checks path dependencies between `crates/*` against the layers of 06 §5, the tiers of `security/classification.toml` (27 §4, read only) and the process boundaries of 06 §6-§7.
+`arch.toml` assigns each crate a layer and says where the assignment comes from; those marked "judgement" are not placed by the specs and need a maintainer's confirmation.
+A `[[deviation]]` there is printed on every run and fails once it excuses nothing. One is recorded: `candor-intake-web` enables the `server` feature of `candor-intake-store`.
+T0 code linking T1 code is printed as a note only, because no spec rule forbids it.
+
+Not covered: external dependencies (for example "only candor-core calls crypto primitives", 04 §23.5), runtime behaviour, and the service rules of 06 §6 that are not about linking.
+
+## rng_lint.py
+
+Enforces 04 §23.4 and CRYPTO-033: `getrandom(2)` is the only source in non-test code. `rng_allow.toml` holds the one exception, the deterministic dummy-slot expansion of 04 §13.2.
+27 §12.5 and IMPL-00 §4.7 are stricter (everything through `candor_core`); this lint does not enforce that, and several crates call `getrandom` directly.
+It reads text, not a syntax tree: no macro expansion, no transitive dependencies, no detection of hand-written or time-seeded generators.
+It is not the vendored Semgrep rule set of ST-008, which is not built.
+
+## lint_fixtures.py
+
+Seeds one violation per entry of `[workspace.lints]` and per `std` ban of `clippy.toml` in a temporary copy of the workspace configuration, and requires clippy to report it.
+The "warn" levels and the `clippy.toml` bans are errors only under `-D warnings`, which the Makefile and CI pass.
+Bans on other crates' paths are listed as not proven. `#[allow]` can still override a "deny" lint; `security/lints/classification_lint.py` checks that.
+It proves what is configured, not that the configuration meets IMPL-00 §4.2 (it does not yet; see `security/README.md`).
