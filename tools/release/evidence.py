@@ -3,9 +3,11 @@
 """Decides which parts of a file or an audit line can count as regression-test evidence.
 
 Text that says something is not covered, commented-out tests and skipped or ignored tests are
-not evidence. Line-based and textual, like the reports that use it. Denials are recognised only
-in the English phrasings matched below, so this does not fail closed on free text: other wording,
-or a denial on another line, still counts. A match that only describes behaviour is dropped too.
+not evidence. Line-based and textual, like the reports that use it. A clause that both negates
+and speaks about testing is dropped, whether or not the negation is aimed at the test, so some
+real evidence is lost on purpose. Only English is read; wording without such a pair of words, a
+denial in another sentence without a status word after the id, or one on another line still
+counts.
 """
 import re
 
@@ -21,7 +23,7 @@ _DENIAL = re.compile(
     r"|\bfail(?:s|ed|ing)?\s+to\s+(?:\w+\s+)?(?:cover|test|exercise)"
     r"|\b(?:no|without)\s+(?:\w+\s+){0,2}coverage"
     r"|\b(?:lack|need)(?:s|ed|ing)?\s+(?:\w+\s+){0,3}(?:tests?|coverage)"
-    r"|\b(?:fixme|tbd))\b")
+    r"|\b(?:fixme|tbd|tba|untestable|unexercised|unasserted|no\s+(?:\w+\s+)?regression))\b")
 # Audit lines only; in a code comment "never reached" usually describes behaviour.
 _NOT_COVERING = re.compile(r"(?i)(?:\b(?:not|never)|n't)\s+(?:\w+\s+){0,2}reach(?:es)?\b")
 # "No regression test. See `x`.": the pointer belongs to the denial before it.
@@ -33,6 +35,27 @@ _OUTRIGHT = re.compile(
     r"|(?:\b(?:not|never|no)|n't)\s+(?:\w+\s+){0,2}(?:covered|implemented|tested|exercised|automated|yet)\b")
 _ABOUT_TESTS = re.compile(r"(?i)\b(?:tests?|coverage)\b")
 _CLAUSE = re.compile(r";|(?<!\\)\||(?<=[.!?])\s+")
+# Fail closed: a negation and a word about testing in one clause, whatever their order.
+_NEGATION = re.compile(
+    r"(?i)\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|unable|impossible|missing|absent|xxx"
+    r"|lack\w*|fail(?:s|ed|ing)?\s+to|zero\s+(?:tests?|coverage)|to\s+be\s+(?:written|added|done)"
+    r"|(?:will|should)\s+(?:\w+\s+)?(?:add|have)|need\w*\s+(?:testing|verification|verifying)"
+    r"|(?:tests?|testing)\s+(?:\w+\s+)?later"
+    r"|(?:tests?|coverage)(?:\s+for\s+\S+)?\s+(?:(?:is|was|were|got|has\s+been|have\s+been)\s+)?"
+    r"(?:removed|deleted|disabled|dropped|ignored|skipped|quarantined))\b|n't\b")
+_TESTING = re.compile(
+    r"(?i)\b(?:tests?|tested|testing|testable|coverage|covers?|covered|covering|exercis\w*|checked|verif(?:ied|ies|ying|ication)|(?:to|can|could|not|never)\s+verify"
+    r"|asserts|asserted|asserting|assertions?|reproduc\w+|validated|demonstrated|proven)\b")
+# A status given to the finding itself ("<id>: deferred"), which needs no word about testing.
+_STATUS = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])[A-Z]{3,4}-\d{2}(?:/\d{2})*\**\s*(?:[:=(\u2013\u2014]|-\s|\b(?:is|was|remains|stays|has)\b)"
+    r"\s*(?:(?:is|still|currently)\s+)*"
+    r"(?:(?:none|n/a|unverified|unchecked|waived|absent|pending|deferred|skipped|planned)"
+    r"(?=\s*(?:$|[).,;]|(?:yet|so\s+far|to|until)\b))"
+    r"|not\s+(?:yet|done|run|written|started|verified|checked)(?=\s*(?:$|[).,;]|(?:yet|here)\b)))")
+# Identifiers are names, not prose: backticked words and snake_case.
+_CODE = re.compile(r"`[^`]*`|\b[a-z0-9]*_[a-z0-9_]*\b")
+_JOINED = re.compile(r"(?<=[A-Za-z])[-_](?=[A-Za-z])")
 
 _IGNORED = re.compile(
     r"(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*"
@@ -49,15 +72,26 @@ def _blank(chunk):
     return "\n" * chunk.count("\n")
 
 
-def says_not_covered(line):
-    return bool(_NO_TEST.search(line) or _DENIAL.search(line)
+def _plain(line):
+    return line.replace("\u2019", "'")
+
+
+def _denies(line):
+    return bool(_NO_TEST.search(line) or _DENIAL.search(line) or _STATUS.search(line)
                 or NOT_COVERED_RE.search(line) and (_OUTRIGHT.search(line) or _ABOUT_TESTS.search(line)))
+
+
+def says_not_covered(line):
+    line = _plain(line)
+    prose = _JOINED.sub(" ", _CODE.sub(" ", line))  # "unit-test", "not-tested"
+    return _denies(line) or _denies(prose) or any(
+        _NEGATION.search(c) and _TESTING.search(c) for c in _CLAUSE.split(prose))
 
 
 def affirmed(line):
     """An audit line without the clauses that deny a test, or that only point on from one."""
     kept, denied = [], False
-    for c in _CLAUSE.split(line):
+    for c in _CLAUSE.split(_plain(line)):
         denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or denied and _POINTER.match(c))
         if not denied:
             kept.append(c)

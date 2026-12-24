@@ -95,6 +95,37 @@ class NotEvidence(unittest.TestCase):
                      "this fails to cover ZZZ-02", "this is not testing ZZZ-02", "ZZZ-02 cannot test this"):
             self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "none", line)
 
+    def test_negations_fail_closed(self):
+        for line in (
+                "ZZZ-02 is not verified", "ZZZ-02 is not checked here", "ZZZ-02: deferred", "ZZZ-02 is skipped",
+                "ZZZ-02 (pending)", "ZZZ-02: not done", "ZZZ-02: not written", "ZZZ-02: none", "ZZZ-02: n/a",
+                "ZZZ-02: unverified", "ZZZ-02 doesn\u2019t cover this", "ZZZ-02 isn\u2019t tested",
+                "ZZZ-02 is not regression-tested", "ZZZ-02: not-tested", "ZZZ-02: NOT_TESTED",
+                "no unit-test for ZZZ-02", "no end-to-end test for ZZZ-02", "ZZZ-02 test: missing",
+                "ZZZ-02 tests: absent", "ZZZ-02: missing a test", "ZZZ-02: missing regression test",
+                "ZZZ-02 missing coverage", "ZZZ-02 is untestable", "unable to test ZZZ-02",
+                "impossible to reproduce ZZZ-02 in a test", "ZZZ-02 needs testing", "ZZZ-02 test to be written",
+                "will add a test for ZZZ-02 later", "the test for ZZZ-02 was removed", "ZZZ-02 test disabled",
+                "zero tests for ZZZ-02", "nothing tests ZZZ-02", "neither test exercises ZZZ-02",
+                "none of the tests cover ZZZ-02", "nobody has verified ZZZ-02", "ZZZ-02: no assertion checks it",
+                "ZZZ-02 has no regression", "ZZZ-02 is not actually asserted by any test",
+                "ZZZ-02: the suite never really gets as far as testing this", "test coverage of ZZZ-02: none",
+                "Tests for ZZZ-02 - none", "ZZZ-02 regression: TBA", "ZZZ-02 test: XXX",
+                "ZZZ-02: no way to verify the fix"):
+            self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "none", line)
+
+    def test_negated_behaviour_is_still_evidence(self):
+        for line in (
+                "ZZZ-02 regression: a rollback that cannot remove a stored object",
+                "ZZZ-02: a peer that sends nothing cannot hold the receiver",
+                "ZZZ-02: an unverified signature is refused", "ZZZ-02: deferred deletions are retried",
+                "ZZZ-02: not executable, and it cannot be made executable", "ZZZ-02: never log the id",
+                "ZZZ-02: None is returned for an unknown id", "test `does_not_accept_a_bad_entry` for ZZZ-02",
+                "ZZZ-02: refuses_without_check covers it", "ZZZ-02 test: a bad write fails closed",
+                "ZZZ-02: a dropped connection is tested", "ZZZ-02: the zero-length case is tested",
+                "Verify item / AUD-RM9-ZZZ-02 deferral: no inode is created"):
+            self.assertEqual(self.mapping({"crates/x/tests/b.rs": f"// {line}\n"}), "test", line)
+
     def test_behaviour_that_sounds_like_a_denial_still_counts(self):
         text = "// AUD-RM9-ZZZ-02: while restore-pending, the entry is skipped and not written\n"
         self.assertEqual(self.mapping({"crates/x/tests/b.rs": text}), "test")
@@ -128,7 +159,10 @@ class NotEvidence(unittest.TestCase):
     def test_audit_text_that_denies_a_test_cites_nothing(self):
         row = "| ZZZ-02 | Medium | **Fixed** | |\n"
         for note in ("Regression test: none; test `refused_write_is_dropped` does not cover this",
-                     "Fixed. No test for it; `refused_write_is_dropped` is not tested here"):
+                     "Fixed. No test for it; `refused_write_is_dropped` is not tested here",
+                     "The test `refused_write_is_dropped` was removed",
+                     "Test `refused_write_is_dropped` doesn\u2019t reach it",
+                     "Test `refused_write_is_dropped`: unable to verify the fix"):
             report = fixture("AUDIT-SEED.md").replace(
                 "| ZZZ-02 | Medium | **Fixed** (`serve_connection`) | |\n", row.replace("| |", f"| {note} |"))
             f = states({**FILES, "process/audits/AUDIT-SEED.md": report})["02"]

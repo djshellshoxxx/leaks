@@ -47,9 +47,13 @@ word per line, or the dice format `11111<TAB>word`; `#` starts a comment line.
 ## Limits
 
 - The regression map and the gate map match text. They run no test, and they cannot show
-  that a test failed before its fix. An empty test body counts. A denial of coverage is
-  recognised only on the same line as the finding id and only in the English phrasings listed in
-  `evidence.py`; other wording counts as evidence.
+  that a test failed before its fix. An empty test body counts.
+- Denials of coverage fail closed within limits (`evidence.py`): a clause that has both a
+  negation and a word about testing is not evidence, even when it describes behaviour
+  ("a test can prove that no error is written"), so reword such a line if a finding needs it.
+  A status right after the id (`ID: deferred`, `ID is skipped`, `ID: none`) does not count
+  either. Still counted: non-English text, a denial without one of the listed words, one in
+  another sentence with no status word after the id, and one on another line.
 - The regression map reads audit reports as written. A finding whose status it cannot read
   is reported, not assumed closed.
 - The contrast pair table is written by hand. A new colour token with no pair is an error,
