@@ -47,7 +47,7 @@ query m, p: bitstring;
   event(MessageOf(TIER_V, m)) && attacker(m)
   ==> event(Recipient(m, p)) && event(MekCompromised(p)).
 
-(*@lemma S2-secrecy-tier-w [V-tier-w-import]: the same for Tier W, unless the sealer is compromised *)
+(*@lemma S2-secrecy-tier-w [V-tier-w-import,V-compromised-sealer-reads,V-tier-w-recipient-reads]: the same for Tier W, unless the sealer is compromised *)
 query m, p: bitstring;
   event(MessageOf(TIER_W, m)) && attacker(m)
   ==> (event(Recipient(m, p)) && event(MekCompromised(p))) || event(SealerCompromised()).
@@ -80,6 +80,13 @@ query v, ch, ep, oid, l, m: bitstring;
 (*@reach V-compromised-recipient-reads *)
 query m, p: bitstring;
   event(MessageOf(TIER_V, m)) && event(Recipient(m, p)) && event(MekCompromised(p)) && attacker(m).
+(*@reach V-compromised-sealer-reads *)
+query m: bitstring; event(MessageOf(TIER_W, m)) && event(SealerCompromised()) && attacker(m).
+(*@reach V-tier-w-recipient-reads *)
+(* false: also reachable without the sealer *)
+query m, p: bitstring;
+  event(MessageOf(TIER_W, m)) && event(Recipient(m, p)) && event(MekCompromised(p)) && attacker(m)
+  ==> event(SealerCompromised()).
 (*@reach V-real-slot *)
 query i, k, r, ck, oid, ch, ep, s: bitstring; event(SlotAccepted(i, listed(k, r), ck, oid, ch, ep, s)).
 (*@reach V-dummy-slot *)
@@ -133,7 +140,8 @@ let Source(k35: bitstring, sealer: channel) =
       Seal(TIER_V, none, ch, ep, seed, m))
   | (!in(c, (ch2: bitstring, ep2: bitstring)); new m2: bitstring;
       event UsedTierW(v);
-      out(sealer, (ch2, ep2, seed, m2)))
+      (* replicated: a compromised sealer uses the message and also keeps a copy *)
+      !out(sealer, (ch2, ep2, seed, m2)))
   | (in(c, =ask_source); event SourceCompromised(v); out(c, seed)) ).
 
 (* Tier W (section 12.3): the sealer gets the plaintext and the passphrase over the onion circuit

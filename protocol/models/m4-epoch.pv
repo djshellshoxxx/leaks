@@ -7,9 +7,10 @@ M4: member epoch key rotation and destruction, forward secrecy of intake (specs/
 One member, two epochs n (retired) and n+1 (current). Phase 0: sources seal to both epochs
 (Tier V; the keys come from the directory, M3a), the Desk imports by re-wrapping the content key
 (CK) under the case key (CASE_AEAD), wraps the case key to its K09, and then, after the decrypt
-window, zeroizes the epoch-n private key. Phase 1: the attacker takes the whole Desk keystore
-(K08, the current and the 4 pre-published future MEKs, offline keystore backups refreshed per
-section 12.5) and, separately, may take K09. The core and intake keep every ciphertext.
+window, zeroizes the epoch-n private key if the core says nothing is pending. Phase 1: the
+attacker takes the whole Desk keystore (K08, the current and the 4 pre-published future MEKs,
+offline keystore backups refreshed per section 12.5), which still holds the epoch-n key if the
+Desk has not retired it, and, separately, may take K09. The core and intake keep every ciphertext.
 *)
 
 free ask_k09: bitstring.
@@ -25,21 +26,23 @@ event K09Compromised().
 event Stored(bitstring, bitstring).    (* object id, epoch *)
 event Imported(bitstring).
 event Destroyed(bitstring).
+event LeakedUnretired(bitstring).      (* the keystore leaked while it still held this epoch key *)
+event LeakedRetired(bitstring).        (* the keystore leaked after this epoch key was destroyed *)
 
 (*@variant broken no-destroy: the retired epoch key survives (not zeroized, or an old keystore backup) *)
 (*@variant broken no-rotation: one MEK serves every epoch *)
 
-(*@lemma F1-forward-secrecy [V-imported,V-current-epoch-exposed]: a message sealed in a retired epoch stays secret when every key in
+(*@lemma F1-forward-secrecy [V-imported,V-current-epoch-exposed,V-unretired-key-reads,V-retired-keystore-leaks]: a message sealed in a retired epoch stays secret when every key in
    the Desk keystore except the case-key path (K09) leaks after retirement *)
-query attacker(m_old) ==> event(K09Compromised()).
+query attacker(m_old) ==> event(K09Compromised()) || event(LeakedUnretired(EP_N)).
 
 (*@lemma F2-current-epoch-before-leak [V-current-epoch-exposed]: before the keystore leaks (phase 0) the current-epoch
    message is secret, although the attacker holds every ciphertext and wrap *)
 query attacker(m_cur) phase 0.
 
 (*@limit F3-no-fs-for-cases: imported content has no forward secrecy (04 section 15.3): K09
-   opens the case key and so every imported CK *)
-query attacker(m_old).
+   opens the case key and so every imported CK, also after the epoch key was destroyed *)
+query attacker(m_old) ==> event(LeakedUnretired(EP_N)).
 
 (*@limit F4-retirement-gate: the Desk destroys an epoch key when the core reports no envelope
    pending (section 12.5); a lying core makes it destroy a key that an unimported envelope still
@@ -50,6 +53,10 @@ query oid, ep: bitstring; event(Destroyed(ep)) && event(Stored(oid, ep)) ==> eve
 query oid: bitstring; event(Imported(oid)).
 (*@reach V-current-epoch-exposed *)
 query attacker(m_cur).
+(*@reach V-unretired-key-reads *)
+query event(LeakedUnretired(EP_N)) && attacker(m_old).
+(*@reach V-retired-keystore-leaks *)
+query event(LeakedRetired(EP_N)) && attacker(m_cur).
 
 letfun sinfo(ep: bitstring) = slot_info(CH, ep).
 
@@ -76,10 +83,18 @@ process
      new nw: bitstring;
      event Imported(oid);
      out(c, aead(kdf(kcase, L_CASE_SALT, L_WRAP_CASE), nw, (L_WRAP_CASE, tenant, CASE, oid), ck)))
-  | (* retirement: asks the core, then zeroizes *)
-    (in(c, =pending_none); event Destroyed(EP_N))
-  | (phase 1;
-     (*+no-destroy out(c, sk_n); +*)
-     out(c, (k08, sk_n1)))
+  | (* retirement: asks the core, then zeroizes, or keeps the key while something is pending;
+       then the keystore leaks with what it holds *)
+    (in(c, answer: bitstring);
+     if answer = pending_none then
+       (event Destroyed(EP_N);
+        phase 1;
+        event LeakedRetired(EP_N);
+        (*+no-destroy out(c, sk_n); +*)
+        out(c, (k08, sk_n1)))
+     else
+       (phase 1;
+        event LeakedUnretired(EP_N);
+        out(c, (k08, sk_n1, sk_n))))
   | (phase 1; in(c, =ask_k09); event K09Compromised(); out(c, k09))
   )
