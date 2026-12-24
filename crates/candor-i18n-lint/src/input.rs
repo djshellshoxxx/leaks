@@ -9,8 +9,6 @@
 //! read a source tree by name. This read-only build tool therefore uses `std` directly, with
 //! the reviewed per-line exceptions below.
 
-#![allow(clippy::disallowed_methods, reason = "read-only build-time input")] // safefs-lint: allow(read-only lint of repository files; no server storage)
-
 use std::fmt;
 use std::fs::{self, File}; // safefs-lint: allow(read-only lint of repository files)
 use std::io::Read;
@@ -54,6 +52,7 @@ struct DirEntry {
     is_dir: bool,
 }
 
+#[allow(clippy::disallowed_methods, reason = "read-only build-time input")] // safefs-lint: allow(read-only lint of repository files; no server storage)
 fn list(dir: &Path, limit: usize) -> Result<Vec<DirEntry>, InputError> {
     let mut out = Vec::new();
     let read = fs::read_dir(dir).map_err(|_| fail(dir, "cannot list"))?; // safefs-lint: allow(read-only lint of repository files)
@@ -82,6 +81,7 @@ fn list(dir: &Path, limit: usize) -> Result<Vec<DirEntry>, InputError> {
     Ok(out)
 }
 
+#[allow(clippy::disallowed_methods, reason = "read-only build-time input")] // safefs-lint: allow(read-only lint of repository files; no server storage)
 fn read_text(path: &Path, max: usize) -> Result<String, InputError> {
     let file = File::open(path).map_err(|_| fail(path, "cannot open"))?; // safefs-lint: allow(read-only lint of repository files)
     let mut bytes = Vec::new();
