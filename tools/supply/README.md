@@ -21,11 +21,12 @@ python3 -m unittest discover -s tools/supply/tests
 
 - Run the script and read its allow-list from the **base** revision. A change must not be able to edit the check or the list that judges it.
 - `signed_commits.py` refuses a shallow clone, so the job needs full history (`fetch-depth: 0`).
+- `cooldown_check.py` and `crate_names_check.py` read first-party crate names from `crates/` beside the lock file (`--root` overrides). A lock entry without a source that is not one of them fails.
 - Cooldown: pass `--base-lock` (the base `Cargo.lock`) so only new or changed entries need a publication time. Pass `--security-fix NAME@VERSION` only after the `security-fix` label and diff review exist; the tool cannot verify either.
 
 ## Not built, or blocked
 
-- `security/allowed_signers` does not exist, so `signed_commits.py` exits 2 until maintainers enrol hardware keys. It accepts only `sk-*` SSH keys unless `--allow-software-keys` is given. OpenPGP signatures, which 28 §4 also permits, are rejected. Release tags are not checked.
+- `security/allowed_signers` does not exist, so `signed_commits.py` exits 2 until maintainers enrol hardware keys. It accepts only `sk-*` SSH key types unless `--allow-software-keys` is given, and only plain `principals [options] keytype key [comment]` lines (options: `namespaces`, `valid-after`, `valid-before`). The key type does not prove hardware: attestation and the touch or PIN flag are not checked. OpenPGP signatures, which 28 §4 also permits, are rejected. Release tags are not checked.
 - Nothing fetches publication times. The input file is trusted as given.
 - `crate-names.allow` was seeded from the current lock file and has not been reviewed name by name. Owner or maintainer change detection (SCM-020), the geiger baseline and the ST-134 fixtures are not built.
 - `sbom_check.py` **fails on the SBOMs `scripts/sbom.sh` produces today**: cargo-cyclonedx 0.5.9 leaves out development-only dependencies, which `Cargo.lock` lists. Someone has to decide whether the SBOM should include them or the reference should be `cargo auditable` data. CycloneDX 1.6, CBOM and SPDX output are not built.

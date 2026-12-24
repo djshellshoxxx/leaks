@@ -145,10 +145,47 @@ class SignedCommits(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertIn("hardware-backed", text)
 
+    def decoy_signers(self, keyname, decoy, extra=""):
+        """Commit a signers line that hides a hardware key type inside a mid-token quote."""
+        kind, key = (self.keys / f"{keyname}.pub").read_text().split()[:2]
+        self.write("security/allowed_signers",
+                   f'test@example.invalid namespaces="git,a {decoy} b"{extra} {kind} {key}\n')
+        self.git("add", "security")
+        return self.commit("signers", key=None)
+
+    def test_seeded_quoted_decoy_does_not_admit_a_software_key(self):
+        for decoy in signed_commits.HARDWARE_KEYS:
+            base = self.decoy_signers("listed", decoy)
+            self.commit("one")
+            code, text = self.check(base=base, software=False)
+            self.assertEqual(code, 2, text)
+
+    def test_seeded_quoted_decoy_does_not_admit_a_certificate_authority(self):
+        for name in ("ca", "holder"):
+            if not (self.keys / name).exists():
+                subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.keys / name],
+                               check=True, env=ENV)
+        subprocess.run(["ssh-keygen", "-q", "-s", self.keys / "ca", "-I", "drill", "-n",
+                        "test@example.invalid", self.keys / "holder.pub"], check=True, env=ENV)
+        for decoy in signed_commits.HARDWARE_KEYS:
+            base = self.decoy_signers("ca", decoy, ",cert-authority")
+            self.commit("certificate", key="holder-cert.pub")
+            for software in (False, True):
+                code, text = self.check(base=base, software=software)
+                self.assertEqual(code, 2, text)
+
     def test_signers_syntax(self):
         ok = 'a@x namespaces="git" sk-ssh-ed25519@openssh.com AAAA comment\n# c\n'
         self.assertEqual(signed_commits.check_signers(ok, software=False), 1)
-        for bad in ("", "# only\n", "a@x AAAA\n", "a@x cert-authority sk-ssh-ed25519@openssh.com AAAA\n"):
+        dated = ('*@x namespaces="git",valid-after="20260101",valid-before="20270101Z" '
+                 'sk-ecdsa-sha2-nistp256@openssh.com AAA= a "quoted" comment\r\n')
+        self.assertEqual(signed_commits.check_signers(dated, software=False), 1)
+        key = "sk-ssh-ed25519@openssh.com AAAA\n"
+        for bad in ("", "# only\n", "a@x AAAA\n", f"a@x cert-authority {key}",
+                    f'a@x CERT-AUTHORITY,namespaces="git" {key}', f'"a@x" {key}', f'a"@x" {key}',
+                    f'a@x namespaces="git {key}', f'a@x name"spaces"="git" {key}',
+                    f'a@x namespaces="git"cert-authority {key}', f"a@x\x0b{key}",
+                    "a@x sk-ssh-ed25519@openssh.com AAAA\x00\n"):
             with self.assertRaises(signed_commits.CannotCheck, msg=bad):
                 signed_commits.check_signers(bad, software=True)
 

@@ -3,9 +3,10 @@
 """SBOM completeness: every Cargo.lock package is a component of the given CycloneDX JSON
 (RM0-17; 28 SCM-043).
 
-A package counts as present only through a "pkg:cargo/<name>@<version>" purl. Where the
-component carries a SHA-256, it must equal the lock checksum. Several SBOMs (scripts/sbom.sh
-writes one per crate) are checked as their union.
+A package counts as present only through a "pkg:cargo/<name>@<version>" purl. A crates.io
+lock entry needs a component whose purl names no other origin (download_url, vcs_url,
+repository_url) and that carries the SHA-256 of the lock checksum. Several SBOMs
+(scripts/sbom.sh writes one per crate) are checked as their union.
 
 The reference is Cargo.lock, not `cargo auditable` data (not built here), so SCM-043 is not
 met by this check alone. CycloneDX version, CBOM and signatures are not checked.
@@ -19,9 +20,11 @@ import sys
 import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import CannotCheck, lock_packages, read, run  # noqa: E402
+from common import CRATES_IO, CannotCheck, lock_packages, read, run  # noqa: E402
 
 MAX_SBOM_BYTES = 32 * 1024 * 1024
+# purl qualifiers that say a component did not come from crates.io
+ORIGINS = {"download_url", "vcs_url", "repository_url"}
 
 
 def _unique(pairs):
@@ -32,7 +35,7 @@ def _unique(pairs):
 
 
 def cargo_components(path):
-    """{(name, version): set of SHA-256} of the cargo components of one CycloneDX file."""
+    """{(name, version, from crates.io): set of SHA-256} of the cargo components of one file."""
     try:
         bom = json.loads(read(path, MAX_SBOM_BYTES), object_pairs_hook=_unique)
     except json.JSONDecodeError as e:
@@ -51,11 +54,13 @@ def cargo_components(path):
         purl = component.get("purl")
         if not (isinstance(purl, str) and purl.startswith("pkg:cargo/")):
             continue
-        package = purl[len("pkg:cargo/"):].split("#")[0].split("?")[0]
+        package, _, query = purl[len("pkg:cargo/"):].split("#")[0].partition("?")
+        registry = not ORIGINS & {item.split("=")[0].lower() for item in query.split("&")}
         name, at, version = package.partition("@")
         if not (name and at and version):
             raise CannotCheck(f"{path}: cargo purl without name and version: {purl}")
-        hashes = found.setdefault((urllib.parse.unquote(name), urllib.parse.unquote(version)), set())
+        key = (urllib.parse.unquote(name), urllib.parse.unquote(version), registry)
+        hashes = found.setdefault(key, set())
         hashes.update(h["content"].lower() for h in component.get("hashes", []) if h["alg"] == "SHA-256")
     return found
 
@@ -67,14 +72,24 @@ def check(lock, sboms):
             found.setdefault(key, set()).update(hashes)
     violations, keys = [], set()
     packages = lock_packages(lock)
+    present = {(name, version) for name, version, _ in found}
     for p in packages:
         key = (p["name"], p["version"])
         keys.add(key)
-        if key not in found:
-            violations.append(f"{key[0]}@{key[1]}: not in the SBOM")
-        elif p["checksum"] and found[key] - {p["checksum"].lower()}:
-            violations.append(f"{key[0]}@{key[1]}: SBOM SHA-256 differs from the lock checksum")
-    notes = [f"NOTE: in the SBOM but not in the lock file: {n}@{v}" for n, v in sorted(set(found) - keys)]
+        label = f"{key[0]}@{key[1]}"
+        from_registry = p["source"] == CRATES_IO
+        match = [h for (name, version, registry), h in found.items()
+                 if (name, version) == key and (registry or not from_registry)]
+        hashes = set().union(*match)
+        if key not in present:
+            violations.append(f"{label}: not in the SBOM")
+        elif not match:
+            violations.append(f"{label}: only a non-registry component in the SBOM")
+        elif p["checksum"] and not hashes:
+            violations.append(f"{label}: no SHA-256 in the SBOM")
+        elif p["checksum"] and hashes != {p["checksum"].lower()}:
+            violations.append(f"{label}: SBOM SHA-256 differs from the lock checksum")
+    notes = [f"NOTE: in the SBOM but not in the lock file: {n}@{v}" for n, v in sorted(present - keys)]
     return violations, notes, f"{len(packages)} lock package(s) checked against {len(sboms)} SBOM file(s)"
 
 

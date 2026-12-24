@@ -5,7 +5,11 @@
 
 Each commit, merges included, needs an SSH signature, `git verify-commit` success and
 `%G?` = G. The allowed-signers file is read from BASE, so a change cannot enrol its own key.
-By default only FIDO2 (sk-*) keys are accepted and cert-authority lines are refused.
+By default only FIDO2 (sk-*) key types are accepted and cert-authority lines are refused.
+A signers line must be `principals [options] keytype key [comment]`, with unquoted principals
+and only namespaces=, valid-after= and valid-before= options; any other form is refused.
+The key type is not proof of a hardware key: no attestation is checked, and neither is the
+touch or PIN flag of a signature.
 Global and system git config, replace refs and grafts are ignored.
 
 Not covered: OpenPGP signatures (rejected), release tags (SCM-002), a match between the
@@ -20,7 +24,7 @@ Usage: python3 tools/supply/signed_commits.py BASE [HEAD] [--repo DIR]
 import argparse
 import os
 import pathlib
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +38,12 @@ HARDWARE_KEYS = ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.c
 SOFTWARE_KEYS = ("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
                  "ecdsa-sha2-nistp521")
 SSH_HEADER = b"-----BEGIN SSH SIGNATURE-----"
+# A strict subset of the ssh-keygen allowed-signers format. ssh-keygen lets a quote open
+# anywhere in a token, so an approximate tokeniser here can see another key type than it does.
+OPTION = r'(?:namespaces|valid-after|valid-before)="[A-Za-z0-9_.*?!,@+-]*"'
+SIGNERS_LINE = re.compile(
+    rf"[ \t]*[A-Za-z0-9_.@*?!,+-]+[ \t]+(?:{OPTION}(?:,{OPTION})*[ \t]+)?"
+    r"(?P<type>[A-Za-z0-9@.-]+)[ \t]+[A-Za-z0-9+/]+={0,2}(?:[ \t][^\x00\r]*)?\r?")
 
 
 class Git:
@@ -69,16 +79,13 @@ def check_signers(text, software):
         if not line.strip(" \t\r") or line.lstrip(" \t").startswith("#"):  # as ssh-keygen reads it
             continue
         where = f"allowed signers line {number}"
-        fields = shlex.split(line, posix=False)
-        options = ""
-        if len(fields) > 2 and fields[1] not in HARDWARE_KEYS + SOFTWARE_KEYS:
-            options = fields.pop(1)
-        if len(fields) < 3:
-            raise CannotCheck(f"{where}: expected '<principals> [options] <keytype> <key>'")
-        if "cert-authority" in options.lower():
-            raise CannotCheck(f"{where}: cert-authority is not accepted")
-        if fields[1] not in accepted:
-            raise CannotCheck(f"{where}: key type {fields[1]!r} is not accepted (SCM-001 requires "
+        entry = SIGNERS_LINE.fullmatch(line)
+        if not entry:
+            raise CannotCheck(f"{where}: expected '<principals> [options] <keytype> <key>', unquoted "
+                              "principals, and no option but namespaces, valid-after, valid-before "
+                              "(cert-authority is not accepted)")
+        if entry["type"] not in accepted:
+            raise CannotCheck(f"{where}: key type {entry['type']!r} is not accepted (SCM-001 requires "
                               "hardware-backed keys)")
         count += 1
     if not count:

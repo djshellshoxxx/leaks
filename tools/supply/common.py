@@ -51,6 +51,27 @@ def lock_packages(path):
     return out
 
 
+def first_party(root):
+    """Package names of the manifests at root/crates/* and root/crates/*/fuzz.
+
+    Only these may appear in a lock file without a source; anything else there is a path or
+    [patch] crate that no registry check covers.
+    """
+    names = set()
+    for pattern in ("crates/*/Cargo.toml", "crates/*/fuzz/Cargo.toml"):
+        for path in sorted(root.glob(pattern)):
+            try:
+                package = tomllib.loads(read(path)).get("package")
+            except tomllib.TOMLDecodeError as e:
+                raise CannotCheck(f"{path}: {e}") from e
+            if not (isinstance(package, dict) and isinstance(package.get("name"), str)):
+                raise CannotCheck(f"{path}: no package name")
+            names.add(package["name"])
+    if not names:
+        raise CannotCheck(f"{root}: no first-party crates under crates/")
+    return names
+
+
 def run(name, check):
     """Run `check()` -> (violations, notes, summary) and turn it into an exit code.
 

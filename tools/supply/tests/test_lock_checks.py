@@ -20,6 +20,7 @@ FIXTURES = HERE / "fixtures"
 GOOD, BAD = FIXTURES / "good.lock", FIXTURES / "bad.lock"
 PUBLISHED, ALLOW = FIXTURES / "published.txt", FIXTURES / "allow.txt"
 NOW = "2026-12-24T00:00:00Z"
+VENDORED = ('\n[[package]]\nname = "serde"\nversion = "1.0.0"\n')
 ROOT = HERE.parents[2]
 
 
@@ -42,10 +43,25 @@ class Temp(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
+    def first_party(self, *names):
+        """A tree root whose crates/* carry `names`; the fixture locks' own crate is local-crate."""
+        for name in names or ("local-crate",):
+            self.write(f"root/crates/{name}/Cargo.toml", f'[package]\nname = "{name}"\n')
+        return self.tmp / "root"
+
 
 class Cooldown(Temp):
     def cooldown(self, lock, *extra, published=PUBLISHED, now=NOW):
-        return call(cooldown_check, "--lock", lock, "--published", published, "--now", now, *extra)
+        return call(cooldown_check, "--lock", lock, "--published", published, "--now", now,
+                    "--root", self.first_party(), *extra)
+
+    def test_seeded_vendored_crate_without_a_source_fails(self):
+        local = GOOD.read_text() + '\n[[package]]\nname = "vendored"\nversion = "1.0.0"\n'
+        lock = self.write("v.lock", local)
+        for extra in ((), ("--base-lock", GOOD)):
+            code, text = self.cooldown(lock, *extra)
+            self.assertEqual(code, 1, text)
+            self.assertIn("vendored@1.0.0: no source and not a first-party crate", text)
 
     def test_old_enough_passes_including_exactly_14_days(self):
         code, text = self.cooldown(GOOD)
@@ -101,7 +117,27 @@ class Cooldown(Temp):
 
 class CrateNames(Temp):
     def names(self, lock, allow=ALLOW):
-        return call(crate_names_check, "--lock", lock, "--allow", allow)
+        return call(crate_names_check, "--lock", lock, "--allow", allow, "--root", self.first_party())
+
+    def test_seeded_vendored_crate_without_a_source_fails(self):
+        for name, message in (("sedre", "no source and not a first-party crate"),
+                              ("serde", "no source and not a first-party crate")):
+            lock = self.write("v.lock", GOOD.read_text() + VENDORED.replace("serde", name)
+                              .replace("1.0.0", "9.9.9"))
+            code, text = self.names(lock)
+            self.assertEqual(code, 1, text)
+            self.assertIn(f"{name}@9.9.9: {message}", text)
+
+    def test_first_party_name_shadowing_a_registry_name_fails(self):
+        self.first_party("local-crate", "serde")
+        lock = self.write("v.lock", GOOD.read_text() + VENDORED.replace("1.0.0", "9.9.9"))
+        code, text = self.names(lock)
+        self.assertEqual(code, 1, text)
+        self.assertIn("serde@9.9.9: local crate has the name of an allow-listed registry crate", text)
+
+    def test_no_first_party_crates_cannot_check(self):
+        code, text = call(crate_names_check, "--lock", GOOD, "--allow", ALLOW, "--root", self.tmp)
+        self.assertEqual(code, 2, text)
 
     def test_listed_names_pass(self):
         self.assertEqual(self.names(GOOD)[0], 0)
@@ -168,6 +204,23 @@ class Sbom(Temp):
                          {"name": "serde_json", "purl": "pkg:npm/serde_json@1.0.1"}):
             code, text = self.sbom(self.bom("a.json", [deps[0], stand_in], local))
             self.assertEqual(code, 1, text)
+
+    def test_seeded_local_path_component_does_not_stand_in_for_a_registry_package(self):
+        local, deps = self.full()
+        for query in ("download_url=file://.", "vcs_url=git%2Bhttps://example.invalid/x",
+                      "repository_url=https://example.invalid"):
+            stand_in = component("serde_json", "1.0.1")
+            stand_in["purl"] += "?" + query
+            code, text = self.sbom(self.bom("a.json", [deps[0], stand_in], local))
+            self.assertEqual(code, 1, text)
+            self.assertIn("serde_json@1.0.1: only a non-registry component in the SBOM", text)
+
+    def test_seeded_registry_component_without_sha256_fails(self):
+        local, deps = self.full()
+        del deps[0]["hashes"]
+        code, text = self.sbom(self.bom("a.json", deps, local))
+        self.assertEqual(code, 1, text)
+        self.assertIn("serde@1.0.0: no SHA-256 in the SBOM", text)
 
     def test_wrong_hash_fails(self):
         local, deps = self.full()

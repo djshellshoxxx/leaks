@@ -8,10 +8,11 @@ Offline: publication times come from a file, one line per crate version:
 
 This tool does not fetch or verify those times; the result is only as good as the file.
 A checked package without a time, or from a source other than crates.io, fails.
-Packages without a source (workspace and path crates) are not checked and are counted.
+A package without a source must be a crate under ROOT/crates; those are counted, not checked.
 
 Usage: python3 tools/supply/cooldown_check.py --published FILE [--lock Cargo.lock]
            [--base-lock FILE] [--security-fix NAME@VERSION ...] [--now TIME]
+           [--root DIR (default: the lock file's directory)]
 """
 import argparse
 import datetime as dt
@@ -19,7 +20,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import CRATES_IO, CannotCheck, lines, lock_packages, run  # noqa: E402
+from common import CRATES_IO, CannotCheck, first_party, lines, lock_packages, run  # noqa: E402
 
 MIN_AGE = dt.timedelta(days=14)
 
@@ -44,9 +45,10 @@ def published_times(path):
     return times
 
 
-def check(lock, published, now, base_lock=None, security_fix=()):
+def check(lock, published, now, root, base_lock=None, security_fix=()):
     """`base_lock` limits the check to entries that are not already in it, unchanged."""
     times = published_times(published)
+    own = first_party(root)
     packages = lock_packages(lock)
     if base_lock is not None:
         old = [tuple(p.values()) for p in lock_packages(base_lock)]
@@ -56,7 +58,11 @@ def check(lock, published, now, base_lock=None, security_fix=()):
     for p in packages:
         label = f"{p['name']}@{p['version']}"
         if p["source"] is None:
-            local += 1
+            if p["name"] in own:
+                local += 1
+            else:
+                violations.append(f"{label}: no source and not a first-party crate; "
+                                  "its age cannot be checked")
             continue
         checked += 1
         if p["source"] != CRATES_IO:
@@ -85,11 +91,12 @@ def main(argv=None):
     ap.add_argument("--base-lock", type=pathlib.Path)
     ap.add_argument("--security-fix", action="append", default=[], metavar="NAME@VERSION")
     ap.add_argument("--now", help="check time; default: the current UTC time")
+    ap.add_argument("--root", type=pathlib.Path, help="tree that holds the first-party crates/")
     args = ap.parse_args(argv)
     return run("cooldown-check", lambda: check(
         args.lock, args.published,
         timestamp(args.now) if args.now else dt.datetime.now(dt.UTC),
-        args.base_lock, args.security_fix))
+        args.root or args.lock.parent, args.base_lock, args.security_fix))
 
 
 if __name__ == "__main__":

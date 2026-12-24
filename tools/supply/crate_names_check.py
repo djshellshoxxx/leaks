@@ -5,18 +5,22 @@
 Every Cargo.lock package with a source must be a crates.io package whose name is in the
 allow-list. An unlisted name fails; if it resembles a listed name it is reported as a
 LOOKALIKE. The hint is a heuristic: a name without one can still be a typosquat.
+A package without a source (path or [patch] crate) must be a crate under ROOT/crates whose
+name is not in the allow-list.
 
 CI must pass the allow-list of the base revision, or a change can list its own names.
 This is not the mirror-side control of SCM-017; no mirror exists.
 
 Usage: python3 tools/supply/crate_names_check.py [--lock Cargo.lock] [--allow FILE]
+           [--root DIR (default: the lock file's directory)]
 """
 import argparse
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import CRATE_NAME, CRATES_IO, CannotCheck, lines, lock_packages, run  # noqa: E402
+from common import (CRATE_NAME, CRATES_IO, CannotCheck, first_party, lines,  # noqa: E402
+                    lock_packages, run)
 
 ALLOW = pathlib.Path(__file__).resolve().parent / "crate-names.allow"
 CONFUSABLE = (("rn", "m"), ("vv", "w"), ("0", "o"), ("1", "l"), ("i", "l"))
@@ -63,13 +67,19 @@ def lookalikes(name, allowed):
                   if skeleton(name) == skeleton(other) or distance(name.lower(), other.lower()) <= limit)
 
 
-def check(lock, allow):
+def check(lock, allow, root):
     allowed = allow_list(allow)
+    local = first_party(root)
     violations, present = [], set()
     for p in lock_packages(lock):
-        if p["source"] is None:
-            continue
         name = p["name"]
+        if p["source"] is None:
+            if name not in local:
+                violations.append(f"{name}@{p['version']}: no source and not a first-party crate")
+            elif name in allowed:
+                violations.append(f"{name}@{p['version']}: local crate has the name of an "
+                                  "allow-listed registry crate")
+            continue
         present.add(name)
         if p["source"] != CRATES_IO:
             violations.append(f"{name}@{p['version']}: source is not crates.io: {p['source']}")
@@ -85,8 +95,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lock", type=pathlib.Path, default=pathlib.Path("Cargo.lock"))
     ap.add_argument("--allow", type=pathlib.Path, default=ALLOW)
+    ap.add_argument("--root", type=pathlib.Path, help="tree that holds the first-party crates/")
     args = ap.parse_args(argv)
-    return run("crate-names-check", lambda: check(args.lock, args.allow))
+    return run("crate-names-check", lambda: check(args.lock, args.allow, args.root or args.lock.parent))
 
 
 if __name__ == "__main__":
