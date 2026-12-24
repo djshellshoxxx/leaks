@@ -4,8 +4,9 @@
 (RM0-17; 28 SCM-043).
 
 A package counts as present only through a "pkg:cargo/<name>@<version>" purl. A crates.io
-lock entry needs a component whose purl names no other origin (download_url, vcs_url,
-repository_url) and that carries the SHA-256 of the lock checksum. Several SBOMs
+lock entry needs a checksum and a component whose purl names no other origin (download_url,
+vcs_url, repository_url) and that carries its SHA-256. A path or git entry with the same name
+and version as a crates.io entry needs its own component, one that names an origin. Several SBOMs
 (scripts/sbom.sh writes one per crate) are checked as their union.
 
 The reference is Cargo.lock, not `cargo auditable` data (not built here), so SCM-043 is not
@@ -73,18 +74,23 @@ def check(lock, sboms):
     violations, keys = [], set()
     packages = lock_packages(lock)
     present = {(name, version) for name, version, _ in found}
+    registry_keys = {(p["name"], p["version"]) for p in packages if p["source"] == CRATES_IO}
     for p in packages:
         key = (p["name"], p["version"])
         keys.add(key)
         label = f"{key[0]}@{key[1]}"
         from_registry = p["source"] == CRATES_IO
-        match = [h for (name, version, registry), h in found.items()
-                 if (name, version) == key and (registry or not from_registry)]
+        # A twin of a crates.io package must not be covered by that package's component.
+        wanted = (True,) if from_registry else (False,) if key in registry_keys else (True, False)
+        match = [found[(*key, registry)] for registry in wanted if (*key, registry) in found]
         hashes = set().union(*match)
         if key not in present:
             violations.append(f"{label}: not in the SBOM")
         elif not match:
-            violations.append(f"{label}: only a non-registry component in the SBOM")
+            other = "non-registry" if from_registry else "registry"
+            violations.append(f"{label}: only a {other} component in the SBOM")
+        elif from_registry and not p["checksum"]:
+            violations.append(f"{label}: no checksum in the lock file")
         elif p["checksum"] and not hashes:
             violations.append(f"{label}: no SHA-256 in the SBOM")
         elif p["checksum"] and hashes != {p["checksum"].lower()}:

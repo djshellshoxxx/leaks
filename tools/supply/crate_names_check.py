@@ -5,8 +5,8 @@
 Every Cargo.lock package with a source must be a crates.io package whose name is in the
 allow-list. An unlisted name fails; if it resembles a listed name it is reported as a
 LOOKALIKE. The hint is a heuristic: a name without one can still be a typosquat.
-A package without a source (path or [patch] crate) must be a crate under ROOT/crates whose
-name is not in the allow-list.
+A package without a source (path or [patch] crate) must be a crate under ROOT/crates, at its
+manifest's version, whose name is not in the allow-list.
 
 CI must pass the allow-list of the base revision, or a change can list its own names.
 This is not the mirror-side control of SCM-017; no mirror exists.
@@ -74,7 +74,7 @@ def check(lock, allow, root):
     for p in lock_packages(lock):
         name = p["name"]
         if p["source"] is None:
-            if name not in local:
+            if (name, p["version"]) not in local:
                 violations.append(f"{name}@{p['version']}: no source and not a first-party crate")
             elif name in allowed:
                 violations.append(f"{name}@{p['version']}: local crate has the name of an "

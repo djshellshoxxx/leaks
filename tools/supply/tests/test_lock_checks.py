@@ -43,10 +43,11 @@ class Temp(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def first_party(self, *names):
+    def first_party(self, *names, version="0.1.0"):
         """A tree root whose crates/* carry `names`; the fixture locks' own crate is local-crate."""
         for name in names or ("local-crate",):
-            self.write(f"root/crates/{name}/Cargo.toml", f'[package]\nname = "{name}"\n')
+            self.write(f"root/crates/{name}/Cargo.toml",
+                       f'[package]\nname = "{name}"\nversion = "{version}"\n')
         return self.tmp / "root"
 
 
@@ -129,11 +130,37 @@ class CrateNames(Temp):
             self.assertIn(f"{name}@9.9.9: {message}", text)
 
     def test_first_party_name_shadowing_a_registry_name_fails(self):
-        self.first_party("local-crate", "serde")
+        self.first_party("serde", version="9.9.9")
         lock = self.write("v.lock", GOOD.read_text() + VENDORED.replace("1.0.0", "9.9.9"))
         code, text = self.names(lock)
         self.assertEqual(code, 1, text)
         self.assertIn("serde@9.9.9: local crate has the name of an allow-listed registry crate", text)
+
+    def test_first_party_name_at_another_version_fails(self):
+        lock = self.write("v.lock", GOOD.read_text() +
+                          '\n[[package]]\nname = "local-crate"\nversion = "9.9.9"\n')
+        code, text = self.names(lock)
+        self.assertEqual(code, 1, text)
+        self.assertIn("local-crate@9.9.9: no source and not a first-party crate", text)
+        code, text = call(cooldown_check, "--lock", lock, "--published", PUBLISHED, "--now", NOW,
+                          "--root", self.first_party())
+        self.assertEqual(code, 1, text)
+        self.assertIn("local-crate@9.9.9: no source and not a first-party crate", text)
+
+    def test_first_party_version_may_come_from_the_workspace_or_be_absent(self):
+        root = self.tmp / "root"
+        self.write("root/Cargo.toml", '[workspace.package]\nversion = "0.1.0"\n')
+        self.write("root/crates/local-crate/Cargo.toml",
+                   '[package]\nname = "local-crate"\nversion.workspace = true\n')
+        self.write("root/crates/plain/Cargo.toml", '[package]\nname = "plain"\n')
+        lock = self.write("v.lock", GOOD.read_text() +
+                          '\n[[package]]\nname = "plain"\nversion = "0.0.0"\n')
+        args = (crate_names_check, "--lock", lock, "--allow", ALLOW, "--root", root)
+        code, text = call(*args)
+        self.assertEqual(code, 0, text)
+        self.write("root/Cargo.toml", "[workspace]\n")
+        code, text = call(*args)
+        self.assertEqual(code, 2, text)
 
     def test_no_first_party_crates_cannot_check(self):
         code, text = call(crate_names_check, "--lock", GOOD, "--allow", ALLOW, "--root", self.tmp)
@@ -228,6 +255,26 @@ class Sbom(Temp):
         code, text = self.sbom(self.bom("a.json", deps, local))
         self.assertEqual(code, 1, text)
         self.assertIn("SHA-256 differs", text)
+
+    def test_registry_component_does_not_stand_in_for_a_twin_from_elsewhere(self):
+        local, deps = self.full()
+        for source in ("", 'source = "git+https://example.invalid/serde#0000000"\n'):
+            lock = self.write("t.lock", GOOD.read_text() +
+                              f'\n[[package]]\nname = "serde"\nversion = "1.0.0"\n{source}')
+            code, text = self.sbom(self.bom("a.json", deps, local), lock=lock)
+            self.assertEqual(code, 1, text)
+            self.assertIn("serde@1.0.0: only a registry component in the SBOM", text)
+            twin = component("serde")
+            twin["purl"] += "?download_url=file://."
+            code, text = self.sbom(self.bom("b.json", [*deps, twin], local), lock=lock)
+            self.assertEqual(code, 0, text)
+
+    def test_registry_lock_entry_without_a_checksum_fails(self):
+        local, deps = self.full()
+        lock = self.write("n.lock", GOOD.read_text().replace(f'checksum = "{"a" * 64}"\n', "", 1))
+        code, text = self.sbom(self.bom("a.json", deps, local), lock=lock)
+        self.assertEqual(code, 1, text)
+        self.assertIn("serde@1.0.0: no checksum in the lock file", text)
 
     def test_cannot_check(self):
         for text in ("{", "[]", "{}", '{"bomFormat":"CycloneDX","bomFormat":"CycloneDX"}',
