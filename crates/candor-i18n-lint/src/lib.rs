@@ -41,7 +41,7 @@ pub struct LocaleInput {
     pub tag: String,
     /// All catalog files of the locale.
     pub files: Vec<SourceFile>,
-    /// Approval manifest (TOML), if the locale has one.
+    /// Approval manifest (JSON), if the locale has one.
     pub approvals: Option<String>,
 }
 
@@ -75,5 +75,5 @@ pub fn lint(surface: &str, source: &LocaleInput, locales: &[LocaleInput]) -> Rep
 /// of `locale`. Identities are left empty, so the template approves nothing. `None` if the
 /// catalogs could not be processed.
 pub fn skeleton(surface: &str, source: &LocaleInput, locale: &LocaleInput) -> Option<String> {
-    on_worker(|| manifest::skeleton(surface, source, locale))
+    on_worker(|| manifest::skeleton(surface, source, locale)).flatten()
 }

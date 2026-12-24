@@ -1,28 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Per-locale approval manifest (26 §12.2, I18N-004, I18N-016).
 //!
-//! ```toml
-//! format = 1
-//! locale = "fr"
-//! surface = "source-ui"
+//! Strict JSON: no comments, no unknown or duplicate fields, objects only where objects are
+//! expected.
 //!
-//! [[string]]
-//! key = "sui-mode-anonymous"
-//! source_sha256 = "…"        # hash of the English message that was reviewed
-//! translation_sha256 = "…"   # hash of the translated message that was approved
-//! translator = "t.martin"
-//! reviewers = ["a.bernard", "c.petit"]
-//! back_translation_by = "content.owner"   # required for tier0
-//! legal_reviewer = "avocat.durand"        # required for legal
+//! ```json
+//! {
+//!   "format": 1,
+//!   "locale": "fr",
+//!   "surface": "source-ui",
+//!   "string": [
+//!     {
+//!       "class": "tier0",
+//!       "key": "sui-mode-anonymous",
+//!       "source_sha256": "…",
+//!       "translation_sha256": "…",
+//!       "translator": "t.martin",
+//!       "reviewers": ["a.bernard", "c.petit"],
+//!       "back_translation_by": "content.owner"
+//!     }
+//!   ]
+//! }
 //! ```
+//!
+//! `source_sha256` is the hash of the English message that was reviewed and
+//! `translation_sha256` that of the translated message that was approved.
+//! `back_translation_by` is required for tier0 and `legal_reviewer` for legal strings.
+//! `class` is a note for reviewers; the gate takes the class from the English catalog.
 //!
 //! The manifest records approvals; it does not authenticate them. Its integrity comes from
 //! the reviewed, signed merge and the signed release that carries it (26 §12.3).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::marker::PhantomData;
 
 use candor_core::hash::sha256;
-use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Deserializer, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
 use crate::LocaleInput;
 use crate::catalog::{Catalog, Class, Review};
@@ -40,12 +56,39 @@ struct Manifest {
     locale: String,
     surface: String,
     #[serde(default, rename = "string")]
-    strings: Vec<Approval>,
+    strings: Vec<Object<Approval>>,
+}
+
+/// A `T` written as a JSON object. A derived struct would also accept an array of its
+/// fields in order; the manifest must name every value.
+#[derive(Debug)]
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectOnly<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectOnly<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectOnly(PhantomData))
+    }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Approval {
+    #[serde(default, rename = "class")]
+    _class: String,
     key: String,
     source_sha256: String,
     translation_sha256: String,
@@ -104,10 +147,11 @@ pub(crate) fn parse(
         fail("-", "manifest larger than 1 MiB");
         return out;
     }
-    let manifest: Manifest = match toml::from_str(text) {
-        Ok(m) => m,
+    // serde_json rejects trailing data, and the derived visitors reject duplicate fields.
+    let manifest = match serde_json::from_str::<Object<Manifest>>(text) {
+        Ok(Object(m)) => m,
         Err(e) => {
-            fail("-", e.message());
+            fail("-", &e.to_string());
             return out;
         }
     };
@@ -116,7 +160,7 @@ pub(crate) fn parse(
         return out;
     }
     let mut duplicates = BTreeSet::new();
-    for approval in manifest.strings {
+    for Object(approval) in manifest.strings {
         let key = approval.key.clone();
         if out.insert(key.clone(), approval).is_some() {
             fail(&key, "listed more than once");
@@ -179,51 +223,62 @@ pub(crate) fn verify(
     Ok(())
 }
 
+/// The manifest written by [`skeleton`], fields in file order.
+#[derive(Serialize)]
+struct Template<'a> {
+    format: u32,
+    locale: &'a str,
+    surface: &'a str,
+    string: Vec<TemplateEntry<'a>>,
+}
+
+#[derive(Serialize)]
+struct TemplateEntry<'a> {
+    class: String,
+    key: &'a str,
+    source_sha256: String,
+    translation_sha256: String,
+    translator: &'static str,
+    reviewers: [&'static str; 0],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    back_translation_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legal_reviewer: Option<&'static str>,
+}
+
 /// See [`crate::skeleton`]; must run on the worker thread.
-pub(crate) fn skeleton(surface: &str, source: &LocaleInput, locale: &LocaleInput) -> String {
+pub(crate) fn skeleton(
+    surface: &str,
+    source: &LocaleInput,
+    locale: &LocaleInput,
+) -> Option<String> {
     let mut ignored = Report::default();
     let english = Catalog::parse(&source.tag, &source.files, &mut ignored);
     let translated = Catalog::parse(&locale.tag, &locale.files, &mut ignored);
-    let mut out = format!(
-        "# SPDX-License-Identifier: CC-BY-SA-4.0\nformat = 1\nlocale = {}\nsurface = {}\n",
-        quoted(&locale.tag),
-        quoted(surface)
-    );
+    let mut string = Vec::new();
     for key in english.entries.keys() {
         let review = english.review(key);
         if review.class == Class::Ui || !translated.entries.contains_key(key) {
             continue;
         }
-        out.push_str(&format!(
-            "\n[[string]]\n# class: {}\nkey = {}\nsource_sha256 = \"{}\"\ntranslation_sha256 = \"{}\"\ntranslator = \"\"\nreviewers = []\n",
-            review.describe(),
-            quoted(key),
-            source_hash(&english, key),
-            translation_hash(&locale.tag, &translated, key),
-        ));
-        if review.class == Class::Tier0 {
-            out.push_str("back_translation_by = \"\"\n");
-        }
-        if review.legal {
-            out.push_str("legal_reviewer = \"\"\n");
-        }
+        string.push(TemplateEntry {
+            class: review.describe(),
+            key,
+            source_sha256: source_hash(&english, key),
+            translation_sha256: translation_hash(&locale.tag, &translated, key),
+            translator: "",
+            reviewers: [],
+            back_translation_by: (review.class == Class::Tier0).then_some(""),
+            legal_reviewer: review.legal.then_some(""),
+        });
     }
-    out
-}
-
-/// A TOML basic string.
-fn quoted(s: &str) -> String {
-    let mut out = String::from('"');
-    for c in s.chars() {
-        match c {
-            '"' | '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    let template = Template {
+        format: 1,
+        locale: &locale.tag,
+        surface,
+        string,
+    };
+    let mut out = serde_json::to_string_pretty(&template).ok()?;
+    out.push('\n');
+    Some(out)
 }

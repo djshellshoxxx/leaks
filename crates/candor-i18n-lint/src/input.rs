@@ -2,7 +2,7 @@
 //! Reads catalog directories and approval manifests. The only filesystem access of the
 //! library.
 //!
-//! Layout: `CATALOGS/<locale>/*.ftl` and `APPROVALS/<locale>.toml`. Symlinks, nested
+//! Layout: `CATALOGS/<locale>/*.ftl` and `APPROVALS/<locale>.json`. Symlinks, nested
 //! directories and unexpected files are refused (fail closed), and every read is bounded.
 //!
 //! `candor-safefs` (ADR-027) serves stores of server-created objects named by id; it cannot
@@ -124,7 +124,7 @@ fn read_locale(dir: &DirEntry) -> Result<LocaleInput, InputError> {
 }
 
 /// Loads `catalogs/<locale>/*.ftl`, the source locale `source_tag` and, if given, the
-/// manifests `approvals/<locale>.toml`.
+/// manifests `approvals/<locale>.json`.
 pub fn load(
     catalogs: &Path,
     source_tag: &str,
@@ -152,10 +152,10 @@ pub fn load(
     let source = source.ok_or_else(|| fail(catalogs, "no source locale directory"))?;
     if let Some(dir) = approvals {
         for entry in list(dir, MAX_LOCALES)? {
-            let tag = entry.name.strip_suffix(".toml").filter(|_| !entry.is_dir);
+            let tag = entry.name.strip_suffix(".json").filter(|_| !entry.is_dir);
             let locale = tag
                 .and_then(|t| locales.iter_mut().find(|l| l.tag == t))
-                .ok_or_else(|| fail(&entry.path, "not <locale>.toml of a translated locale"))?;
+                .ok_or_else(|| fail(&entry.path, "not <locale>.json of a translated locale"))?;
             locale.approvals = Some(read_text(&entry.path, MAX_MANIFEST_BYTES)?);
         }
     }

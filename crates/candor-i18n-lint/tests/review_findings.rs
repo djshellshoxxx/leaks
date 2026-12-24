@@ -56,10 +56,13 @@ fn approved(english: &str, tag: &str, translated: &str) -> LocaleInput {
     let template = skeleton("source-ui", &catalog("en", english), &locale).expect("skeleton");
     locale.approvals = Some(
         template
-            .replace("translator = \"\"", "translator = \"t.one\"")
-            .replace("reviewers = []", "reviewers = [\"r.one\", \"r.two\"]")
-            .replace("back_translation_by = \"\"", "back_translation_by = \"o\"")
-            .replace("legal_reviewer = \"\"", "legal_reviewer = \"l.one\""),
+            .replace(r#""translator": """#, r#""translator": "t.one""#)
+            .replace(r#""reviewers": []"#, r#""reviewers": ["r.one", "r.two"]"#)
+            .replace(
+                r#""back_translation_by": """#,
+                r#""back_translation_by": "o""#,
+            )
+            .replace(r#""legal_reviewer": """#, r#""legal_reviewer": "l.one""#),
     );
     locale
 }
@@ -213,8 +216,12 @@ fn legal_is_not_lost_to_a_higher_class() {
         assert!(report.locales[0].enabled, "{report}");
         assert!(report.locales[0].fallback_keys.is_empty(), "{report}");
         let mut bad = good;
-        bad.approvals = Some(manifest.replace("legal_reviewer = \"l.one\"", ""));
+        // With the preceding comma, so that the manifest stays valid JSON.
+        let without = manifest.replace(",\n      \"legal_reviewer\": \"l.one\"", "");
+        assert_ne!(without, manifest);
+        bad.approvals = Some(without);
         let report = lint("source-ui", &catalog("en", &en), &[bad]);
+        assert!(!has(&report, Severity::Error, "bad-manifest"), "{report}");
         let status = &report.locales[0];
         assert!(!status.enabled || status.fallback_keys == ["a"], "{report}");
     }
