@@ -226,6 +226,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "candor-backup"
+version = "0.1.0"
+dependencies = [
+ "candor-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "candor-case"
 version = "0.1.0"
 dependencies = [
