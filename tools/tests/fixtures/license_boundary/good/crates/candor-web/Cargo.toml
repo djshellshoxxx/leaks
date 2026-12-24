@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-web"
+license = "AGPL-3.0-or-later"
+[dependencies]
+candor-core = { path = "../candor-core" }
+serde = "=1.0.0"

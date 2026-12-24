@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-case"
+license = "AGPL-3.0-or-later"
+[dependencies]
+candor-ee = { path = "../../ee/candor-ee" }
+[dev-dependencies]
+siem = { git = "https://example.invalid/siem" }
+[target."cfg(unix)".dependencies]
+fleet = { version = "=1.0.0", registry = "vendor" }

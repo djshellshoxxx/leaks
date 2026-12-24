@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Generate specs/39-REQUIREMENTS-TRACEABILITY.md and validate requirement hygiene.
 
 Parses every requirement row of the form
