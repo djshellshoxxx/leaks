@@ -3,7 +3,8 @@
 """Architecture lint (RM0-09): dependency direction and trust tiers between workspace crates.
 
 Reads Cargo.toml files, security/classification.toml and tools/arch/arch.toml; no cargo, no
-network. Dev-dependencies do not ship and are exempt from AR004-AR007 and AR009.
+network. Dev-dependencies do not ship and are exempt from AR004-AR007 and AR009. AR006 and
+AR007 follow the whole shipped dependency closure, with features unified.
 
   AR001  crate missing from arch.toml, or arch.toml names a crate that does not exist
   AR002  crate has no "crates/<name>/" tier rule in classification.toml
@@ -79,29 +80,68 @@ def tiers(root, names):
     return out
 
 
-def enables_server(edge, target_toml):
-    """Why this edge links the target's server code, or None."""
-    features = target_toml.get("features", {})
-    if "server" not in features:
+def expand(toml, deps, wanted):
+    """What `wanted` features of one crate switch on: (all features reached, optional
+    dependency keys activated, {dependency key: features asked of it})."""
+    table = toml.get("features", {})
+    optional = {e.name for e in deps if e.spec.get("optional")}
+    todo, seen, active, asked = list(wanted), set(), set(), {}
+    while todo:
+        feature = todo.pop()
+        if feature in seen:
+            continue
+        seen.add(feature)
+        if feature.startswith("dep:"):
+            active.add(feature[4:])
+        elif "/" in feature:
+            dep, inner = feature.split("/", 1)
+            if not dep.endswith("?") and dep in optional:
+                active.add(dep)
+                if dep in table:
+                    todo.append(dep)
+            asked.setdefault(dep.removesuffix("?"), set()).add(inner)
+        elif feature in table or feature in optional:
+            todo += table.get(feature, [])
+            if feature in optional and feature not in table:
+                active.add(feature)
+        elif feature != "default":
+            raise CannotCheck(f"{toml.get('package', {}).get('name')}: unknown feature '{feature}' is asked for")
+    return seen, active, asked
+
+
+def linked(cargo, root):
+    """What cargo links into the crate at `root` built with all its features, features
+    unified over every shipped path: {crate dir: (features reached, chain of dirs)}."""
+    shipped = {rel: [e for e in edges(cargo, rel) if e.kind != "dev-dependencies"] for rel in cargo.crates}
+    own = cargo.crates[root]["toml"]
+    wanted = {root: set(own.get("features", {})) | {e.name for e in shipped[root] if e.spec.get("optional")}}
+    chain = {root: [root]}
+    changed = True
+    while changed:
+        changed = False
+        for rel in list(wanted):
+            _, active, asked = expand(cargo.crates[rel]["toml"], shipped[rel], wanted[rel])
+            for edge in shipped[rel]:
+                if edge.target not in cargo.crates or (edge.spec.get("optional") and edge.name not in active):
+                    continue
+                new = set(edge.spec.get("features", [])) | asked.get(edge.name, set())
+                if edge.spec.get("default-features", edge.spec.get("default_features", True)) is not False:
+                    new.add("default")
+                if edge.target not in wanted:
+                    wanted[edge.target], chain[edge.target], changed = set(), [*chain[rel], edge.target], True
+                if not new <= wanted[edge.target]:
+                    wanted[edge.target] |= new
+                    changed = True
+    return {rel: (expand(cargo.crates[rel]["toml"], shipped[rel], wanted[rel])[0], chain[rel]) for rel in wanted}
+
+
+def server_code(features, toml):
+    """Why linking a process crate with `features` links its server code, or None."""
+    if "server" not in toml.get("features", {}):
         return "the target does not separate its server code behind a `server` feature"
-    wanted = list(edge.spec.get("features", []))
-    if edge.spec.get("default-features", edge.spec.get("default_features", True)) is not False:
-        wanted.append("default")
-    seen = set()
-    while wanted:
-        feature = wanted.pop()
-        if feature == "server":
-            return "the `server` feature is enabled (set default-features = false)"
-        if feature not in seen:
-            seen.add(feature)
-            wanted += features.get(feature, [])
+    if "server" in features:
+        return "its `server` feature is enabled (set default-features = false)"
     return None
-
-
-def forwards_server(source_toml, dep_name):
-    """A feature of the dependant that switches the dependency's server code on."""
-    wanted = {f"{dep_name}/server", f"{dep_name}?/server", f"{dep_name}/default", f"{dep_name}?/default"}
-    return sorted(f for f, values in source_toml.get("features", {}).items() if wanted & set(values))
 
 
 def check(root, model_path=None):
@@ -147,28 +187,38 @@ def check(root, model_path=None):
             if a and b:
                 if a != "T2" and b == "T2":
                     errors.append(("AR005", f"{where}: {a} code depends on T2 code (27 §4)"))
-                if a == "T2" and t2_forbidden(dep):
-                    errors.append(("AR006", f"{where}: a T2 crate may not link {dep} (BE-045, IMPL-RM9 P3)"))
                 if a == "T0" and b == "T1":
                     notes.append(f"{where}: T0 links T1 code; no spec rule forbids it, not an error")
-            if src["process"] and dst["process"]:
-                why = enables_server(edge, cargo.crates[edge.target]["toml"])
-                forwarded = forwards_server(cargo.crates[rel]["toml"], edge.name)
-                if not why and forwarded:
-                    why = f"feature '{forwarded[0]}' switches its server code on"
+
+    # AR006 and AR007 are about what gets linked, so they follow the whole closure.
+    for rel in sorted(cargo.crates):
+        source = by_dir[rel]
+        if source not in model:
+            continue
+        for target, (features, chain) in linked(cargo, rel).items():
+            dep = by_dir[target]
+            if target == rel or dep not in model:
+                continue
+            path = " -> ".join(by_dir[c] for c in chain)
+            if tier[source] == "T2" and t2_forbidden(dep):
+                errors.append(("AR006", f"{source} -> {dep}: a T2 crate may not link {dep} "
+                                        f"(BE-045, IMPL-RM9 P3), here via {path}"))
+            if model[source]["process"] and model[dep]["process"]:
+                why = server_code(features, cargo.crates[target]["toml"])
                 if why:
-                    found[(source, dep, "AR007")] = f"{where}: {why}"
+                    found[(source, dep, "AR007")] = f"{path}: {why}"
 
     used = set()
     for dev in deviations:
         key = (dev.get("from"), dev.get("to"), dev.get("rule"))
-        if key[2] != "AR007" or not dev.get("date") or not dev.get("reason") or key in used:
-            errors.append(("AR008", f"deviation {key} needs rule AR007, date and reason, once"))
+        if key[2] != "AR007" or not all(dev.get(k) for k in ("date", "reason", "accepted_by")) or key in used:
+            errors.append(("AR008", f"deviation {key} needs rule AR007, date, reason and accepted_by, once"))
         elif key not in found:
             errors.append(("AR008", f"stale deviation {key}: nothing to excuse; remove it"))
         else:
             used.add(key)
-            notes.append(f"DEVIATION {found[key]} (recorded {dev['date']}): {dev['reason']}")
+            notes.append(f"DEVIATION {found[key]} (accepted by {dev['accepted_by']}, {dev['date']}): "
+                         f"{dev['reason']}")
     errors += [(key[2], message) for key, message in found.items() if key not in used]
     return errors, notes, f"{len(names)} crates, {count} shipped first-party edges, {len(used)} deviations"
 

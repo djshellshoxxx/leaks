@@ -19,6 +19,8 @@ CRATES = {  # name: (layer, process, tier)
     "candor-case-db": ("L5", False, "T1"),
     "candor-ee-x": ("L3", False, "T2"),
     "candor-gate": ("tool", False, "T1"),
+    "candor-lib": ("L3", False, "T1"),
+    "candor-desk-keystore": ("L4", False, "T1"),
 }
 SERVER = '[features]\ndefault = ["server"]\nserver = []\n'
 CLIENT_ONLY = 'candor-sealer = { path = "../candor-sealer", default-features = false }'
@@ -107,16 +109,57 @@ class ArchLint(unittest.TestCase):
         renamed = 's = { path = "../candor-sealer", package = "candor-sealer", default-features = false }'
         self.assertEqual(self.codes({web: [renamed]}, features={web: '[features]\nfull = ["s/server"]\n'}), ["AR007"])
 
+    def test_server_code_through_a_library(self):
+        web, lib = "candor-intake-web", "candor-lib"
+        lib_client = 'candor-sealer = { path = "../candor-sealer", default-features = false }'
+        self.assertEqual(self.codes({web: [dep(lib)], lib: [dep("candor-sealer")]}), ["AR007"])
+        self.assertEqual(self.codes({web: [dep(lib)], lib: [lib_client]}), [])
+        # Unified: the client-only direct edge does not undo what the library asks for.
+        self.assertEqual(self.codes({web: [CLIENT_ONLY, dep(lib)], lib: [dep("candor-sealer")]}), ["AR007"])
+        self.assertEqual(self.codes({web: [dep(lib)], lib: [dep("candor-sealer")]}, kind="dev-dependencies"), [])
+        optional = 'candor-sealer = { path = "../candor-sealer", optional = true }'
+        weak = '[features]\nx = ["candor-sealer?/server"]\n'
+        deps = {web: [dep(lib)], lib: [optional]}
+        self.assertEqual(self.codes(deps, features={lib: weak}), [])  # never switched on
+        on = dep(lib).replace(" }", ', features = ["candor-sealer"] }')
+        self.assertEqual(self.codes({web: [on], lib: [optional]}), ["AR007"])
+
+    def test_optional_workspace_dependency_stays_optional(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n[workspace.dependencies]\n'
+                                      'candor-core = { path = "crates/candor-core" }\n')
+            write(root, "crates/a/Cargo.toml", '[package]\nname = "a"\n[dependencies]\n'
+                                               'candor-core = { workspace = true, optional = true }\n')
+            write(root, "crates/candor-core/Cargo.toml", '[package]\nname = "candor-core"\n')
+            edge, = arch_lint.edges(arch_lint.load_cargo(root), "crates/a")
+            self.assertTrue(edge.spec.get("optional"))
+
+    def test_forwarded_feature_is_expanded_in_the_target(self):
+        web = "candor-intake-web"
+        features = {"candor-sealer": SERVER + 'all = ["server"]\n', web: '[features]\nfull = ["candor-sealer/all"]\n'}
+        self.assertEqual(self.codes({web: [CLIENT_ONLY]}, features=features), ["AR007"])
+        with self.assertRaises(CannotCheck):
+            self.codes({web: [CLIENT_ONLY]}, features={web: '[features]\nfull = ["candor-sealer/nope"]\n'})
+
+    def test_t2_reaches_trust_path_code_indirectly(self):
+        self.assertEqual(self.codes({"candor-ee-x": [dep("candor-log")], "candor-log": [dep("candor-core")]}),
+                         ["AR006"])
+        self.assertEqual(self.codes({"candor-ee-x": [dep("candor-desk-keystore")],
+                                     "candor-desk-keystore": [dep("candor-core")]}), ["AR006"])
+
     def test_build_tool_dependency(self):
         self.assertEqual(self.codes({"candor-sealer": [dep("candor-gate")]}), ["AR009"])
 
     def test_deviations(self):
         record = ('[[deviation]]\nfrom = "candor-intake-web"\nto = "candor-sealer"\nrule = "AR007"\n'
-                  'date = "2000-01-01"\nreason = "r"\n')
+                  'date = "2000-01-01"\nreason = "r"\naccepted_by = "test"\n')
         deps = {"candor-intake-web": [dep("candor-sealer")]}
         self.assertEqual(self.codes(deps, extra=record), [])
         self.assertEqual(self.codes(extra=record), ["AR008"])  # stale
         self.assertEqual(self.codes(deps, extra=record.replace('"r"', '""')), ["AR007", "AR008"])
+        unowned = record.replace('accepted_by = "test"\n', "")
+        self.assertEqual(self.codes(deps, extra=unowned), ["AR007", "AR008"])
         self.assertEqual(self.codes(deps, extra=record.replace("AR007", "AR004")), ["AR007", "AR008"])
 
     def test_cannot_check(self):
@@ -128,8 +171,11 @@ class ArchLint(unittest.TestCase):
             self.assertEqual(run.returncode, 2, run.stderr)
 
     def test_repository(self):
+        # One known violation is open (no maintainer has accepted it). When
+        # crates/candor-intake-web/Cargo.toml is fixed, this expectation becomes [].
         errors, _, _ = arch_lint.check(ROOT)
-        self.assertEqual(errors, [])
+        self.assertEqual([(code, message.split(":")[0]) for code, message in errors],
+                         [("AR007", "candor-intake-web -> candor-intake-store")])
 
 
 if __name__ == "__main__":

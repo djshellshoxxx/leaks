@@ -53,6 +53,25 @@ class LintFixtures(unittest.TestCase):
         self.assertEqual(failed, {"unsafe_code", "unsafe_code_override", "unwrap_used", "expect_used", "panic",
                                   "indexing_slicing", "ban on std"})
 
+    def test_ambient_rustflags_cannot_restore_a_weakened_lint(self):
+        weakened = [("Cargo.toml", 'unwrap_used = "deny"', 'unwrap_used = "allow"')]
+        with tempfile.TemporaryDirectory() as home:
+            (pathlib.Path(home) / "config.toml").write_text(
+                '[build]\nrustflags = ["-Dclippy::unwrap_used"]\n', encoding="utf-8")
+            host = "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"
+            for env in ({host: "-Dclippy::unwrap_used"}, {"CARGO_HOME": home}):
+                with mock.patch.dict(os.environ, env):
+                    errors = self.run_with(weakened)
+                self.assertEqual([m.split(":")[0] for _, m in errors], ["unwrap_used"], env)
+
+    def test_cargo_config_above_the_scratch_tree_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = pathlib.Path(tmp).resolve() / "tree"
+            (tree.parent / ".cargo").mkdir()
+            (tree.parent / ".cargo" / "config.toml").write_text("", encoding="utf-8")
+            with self.assertRaises(CannotCheck):
+                lint_fixtures.clean_env(tree, "target")
+
     def test_new_lint_or_ban_without_a_fixture(self):
         errors = self.run_with([
             ("Cargo.toml", 'panic = "deny"\n', 'panic = "deny"\ntodo = "deny"\n'),

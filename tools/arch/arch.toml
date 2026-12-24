@@ -144,10 +144,6 @@ layer = "tool"
 process = false
 source = "C-31 release gate; a build tool, not a runtime layer"
 
-# Known departures. Printed on every run; a record that excuses nothing is an error.
-[[deviation]]
-from = "candor-intake-web"
-to = "candor-intake-store"
-rule = "AR007"
-date = "2026-12-24"
-reason = "default features pull the store server module into the web crate although nothing under its src/ names it; open, fix is in crates/candor-intake-web/Cargo.toml, no owner decision recorded"
+# A [[deviation]] (from, to, rule = "AR007", date, reason, accepted_by) excuses one known
+# departure. It is a maintainer's decision: `accepted_by` names who took it. It is printed on
+# every run, and a record that excuses nothing is an error. None is recorded.

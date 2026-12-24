@@ -53,6 +53,7 @@ def edges(cargo, rel):
                 raise CannotCheck(f"{rel}/Cargo.toml: '{name}' is not in [workspace.dependencies]")
             merged = dict(inherited) if isinstance(inherited, dict) else {"version": inherited}
             merged["features"] = [*merged.get("features", []), *spec.get("features", [])]
+            merged.update({k: spec[k] for k in ("optional", "default-features") if spec.get(k) is True})
             spec = merged
         spec_table = spec if isinstance(spec, dict) else {}
         target = None

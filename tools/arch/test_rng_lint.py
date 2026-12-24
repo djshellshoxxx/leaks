@@ -88,6 +88,65 @@ class RngLint(unittest.TestCase):
         self.assertEqual(self.codes(allow=allow), ["RN006"])  # stale
         self.assertEqual(self.codes(line + "\n", allow=allow.replace('"r"', '""')), ["RN002", "RN006"])
 
+    def test_redirected_files_are_production_code(self):
+        bad = "pub fn g() { thread_rng(); }\n"
+        for source, rel in [('#[path = "../tests/h.rs"]\nmod h;\n', "crates/x/tests/h.rs"),
+                            ('include!("../fuzz/h.rs");\n', "crates/x/fuzz/h.rs"),
+                            ('include!("h.inc");\n', "crates/x/src/h.inc"),
+                            ('#[cfg_attr(unix, path = "../tests/h.rs")]\npub(crate) mod h;\n', "crates/x/tests/h.rs"),
+                            ('#[cfg(test)]\nmod t;\ninclude!("t.rs");\n', "crates/x/src/t.rs")]:
+            self.assertEqual(self.codes(source, files={rel: bad}), ["RN002"], source)
+        device = {"crates/x/tests/h.rs": 'const P: &str = "/dev/urandom";\n'}
+        self.assertEqual(self.codes('#[path = "../tests/h.rs"]\nmod h;\n', files=device), ["RN003"])
+        chain = {"crates/x/tests/h.rs": "mod deeper;\n", "crates/x/tests/deeper.rs": bad}
+        self.assertEqual(self.codes('#[path = "../tests/h.rs"]\nmod h;\n', files=chain), ["RN002"])
+        script = {"crates/x/build.rs": "mod tests;\nfn main() {}\n", "crates/x/tests/mod.rs": bad}
+        self.assertEqual(self.codes(files=script), ["RN002"])
+        example = {"crates/x/examples/e.rs": '#[path = "../tests/h.rs"]\nmod h;\n', "crates/x/tests/h.rs": bad}
+        self.assertEqual(self.codes(files=example), ["RN002"])
+        lib = '[lib]\npath = "tests/lib.rs"'
+        with_lib = {"crates/x/Cargo.toml": f'[package]\nname = "x"\n{lib}\n', "crates/x/tests/lib.rs": bad}
+        self.assertEqual(self.codes(files=with_lib), ["RN002"])
+
+    def test_redirects_that_cannot_be_followed(self):
+        for source in ['include!(concat!(env!("OUT_DIR"), "/g.rs"));\n', 'include!("missing.rs");\n',
+                       'include!("../../../../outside.rs");\n', 'mod a { #[path = "b.rs"] mod b; }\n',
+                       '#[path = "d"]\nmod a { mod b; }\n']:
+            with self.assertRaises(CannotCheck, msg=source):
+                self.codes(source)
+
+    def test_redirects_in_test_code_comments_and_data_are_ignored(self):
+        for source in ['#[cfg(test)]\n#[path = "../tests/h.rs"]\nmod h;\n',
+                       '#[cfg(test)]\nmod t { include!("missing.rs"); }\n',
+                       '// include!("missing.rs");\n/* #[path = "missing.rs"] */\n',
+                       'const S: &str = "include!(x)";\n', 'const S: &str = include_str!("missing.txt");\n']:
+            self.assertEqual(self.codes(source), [], source)
+
+    def test_exemption_ends_with_the_test_item(self):
+        self.assertEqual(self.codes("pub fn f() { thread_rng(); } #[cfg(test)] mod t {}\n"), ["RN002"])
+        self.assertEqual(self.codes('#[cfg(test)] mod t {} const P: &str = "/dev/urandom";\n'), ["RN003"])
+        self.assertEqual(self.codes("#[cfg(test)] mod t { fn f() { thread_rng(); } }\n"), [])
+
+    def test_further_generators(self):
+        for name in ["urandom", "xorshift", "xoshiro", "mt19937", "ring"]:
+            self.assertEqual(self.codes(deps=f'{name} = "=1.0.0"'), ["RN001"], name)
+        for line in ["openssl::rand::rand_bytes(&mut b)?;", "use openssl::rand;", "use ring::{digest, rand};",
+                     "let r = ring::rand::SystemRandom::new();", "rand::fill(&mut b);", "use rand::*;",
+                     "use xorshift::XorShiftRng;"]:
+            self.assertEqual(self.codes(f"pub fn f() {{\n    {line}\n}}\n"), ["RN002"], line)
+
+    def test_uuid_feature_table(self):
+        uuid = 'uuid = "=1.0.0"\n[features]\n'
+        self.assertEqual(self.codes(deps=uuid + 'default = ["uuid/v4"]'), ["RN005"])
+        self.assertEqual(self.codes(deps=uuid + 'x = ["uuid?/v7"]'), ["RN005"])
+        self.assertEqual(self.codes(deps=uuid + 'x = ["uuid/serde"]'), [])
+
+    def test_backend_override_outside_cargo_files(self):
+        flag = "RUSTFLAGS='--cfg getrandom_backend=\"custom\"'\n"
+        for rel in ["Makefile", ".github/workflows/ci.yml", "scripts/release-rustflags", "deploy/build.sh"]:
+            self.assertEqual(self.codes(files={rel: flag}), ["RN004"], rel)
+        self.assertEqual(self.codes(files={"docs/a.md": flag}), [])
+
     def test_cannot_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = subprocess.run([sys.executable, str(HERE / "rng_lint.py"), "--root", tmp],

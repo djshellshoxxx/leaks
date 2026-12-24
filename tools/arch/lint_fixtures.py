@@ -36,10 +36,10 @@ publish.workspace = true
 workspace = true
 """
 CONTROL = "pub fn f(x: Option<u8>) -> u8 {\n    x.unwrap_or(0)\n}\n"
-# Ambient settings that could weaken or redirect the run.
-UNSET = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "RUSTC_WRAPPER",
-         "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
-         "CLIPPY_CONF_DIR", "CLIPPY_ARGS", "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN", "RUSTC", "CARGO_TARGET_DIR")
+# Ambient settings that could weaken or redirect the run; every CARGO_*, RUSTC* and CLIPPY_*
+# variable goes as well.
+UNSET = ("RUSTFLAGS", "RUSTUP_TOOLCHAIN", "CARGO")
+UNSET_PREFIXES = ("CARGO_", "RUSTC", "CLIPPY_")
 
 
 def configured(root):
@@ -108,11 +108,22 @@ def build_tree(root, into, lints, bans):
     return spans
 
 
+def clean_env(tree, target):
+    """The environment of a run: nothing ambient adds flags, wrappers or cargo config."""
+    for parent in tree.parents:
+        for name in ("config.toml", "config"):
+            if (parent / ".cargo" / name).exists():
+                raise CannotCheck(f"{parent / '.cargo' / name} would apply to the run; set TMPDIR elsewhere")
+    env = {k: v for k, v in os.environ.items() if k not in UNSET and not k.startswith(UNSET_PREFIXES)}
+    # An empty CARGO_ENCODED_RUSTFLAGS overrides every other source of rustflags.
+    env.update(CARGO_ENCODED_RUSTFLAGS="", RUSTC_WRAPPER="", CARGO_HOME=str(tree / "cargo-home"),
+               CARGO_TARGET_DIR=str(tree / target), CARGO_BUILD_JOBS="2")
+    return env
+
+
 def clippy(tree, cargo, deny_warnings):
     """{crate: [diagnostics]} of one offline clippy run, and the crates that compiled."""
-    env = {k: v for k, v in os.environ.items() if k not in UNSET}
-    env["CARGO_BUILD_JOBS"] = "2"
-    env["CARGO_TARGET_DIR"] = str(tree / ("target-ci" if deny_warnings else "target"))
+    env = clean_env(tree, "target-ci" if deny_warnings else "target")
     command = [cargo, "clippy", "--offline", "--workspace", "--keep-going", "--message-format=json"]
     if deny_warnings:
         command += ["--", "-D", "warnings"]
