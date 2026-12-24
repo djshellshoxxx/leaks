@@ -33,7 +33,7 @@ contexts of the same model family; this is not human or external review).
 | G1 dependency advisories | `wip/deps` | `Cargo.lock`, version pins in `crates/*/Cargo.toml`, `crates/candor-safefs` | T0/T1 | 15 RustSec advisories, `zip` 4 to 9; no `cargo-vet` or `deny.toml` change | building |
 | G2 CI gates | `wip/ci` | `.github/workflows`, `scripts` | T2 (Release/Supply-chain owner review) | live PostgreSQL suites, deploy checks, missing fuzz targets, `deny.toml` expiry check | building |
 | K1 key-directory verifier | `wip/kd` | new `crates/candor-kd`, `crates/candor-sealer` | T0/T1 | structural move of `server::{kd,merkle,directory}` and the strict CBOR decoder they use; no behaviour change; the sealer re-exports every public path | building |
-| G3 repository lints | `wip/lints` | `tools` | T2 | licence boundary, banned claims, test-ID map | building |
+| G3 repository lints | `wip/lints` | `tools` | T2 | licence boundary, banned claims, test-ID map | integrated (`bd0157b`), gate PASS |
 
 ## Round 2 (planned; scopes and acceptance checks in `process/ROADMAP-GAP-MAP.md`)
 
