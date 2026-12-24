@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Operator security.txt (RFC 9116) for a Candor deployment (37 §6.1).
+# TEMPLATE, NOT PUBLISHABLE. The first contact is YOUR security contact, for this
+# deployment. The second is the Candor project, for software vulnerabilities only.
+# Replace every TODO, then run tools/release/securitytxt_lint.py --operator.
+Contact: TODO-OPERATOR-SECURITY-CONTACT-URI
+Contact: TODO-CANDOR-PROJECT-VDP-URI
+Expires: TODO-RFC3339-DATE-TIME-LESS-THAN-ONE-YEAR-AHEAD
+Encryption: TODO-OPERATOR-KEY-URI
+Canonical: TODO-CANONICAL-URL-OF-THIS-FILE
+Preferred-Languages: en
