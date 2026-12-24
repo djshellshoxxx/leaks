@@ -336,7 +336,7 @@ cryptographic security requirement has been independently verified.
 | Tenant-bound deterministic source keys and fixed production KDF parameters | `passphrase.rs::source_salt`, `SourceKeys::derive_in`, `from_seed`; `kdf.rs` | `derivation_tree_small_params`, `derivation_full_params`, `argon2id_rfc9106` | Cross-implementation vectors and independent cryptographic review; distinguish reduced-parameter unit fixtures from full production Argon2id |
 | Secret lifetimes and memory locking | `passphrase.rs::Argon2Arena::wipe`, `secret.rs`; caller `candor-sealer/src/server/mod.rs` | `argon2_arena_is_wiped`, `lowercase_fixed_never_reallocates` | Qualify whole-process locking, swap/coredump controls, ST-027 zeroization checks and actual sealer/deployment integration separately |
 
-The independent core audit at `process/audits/AUDIT-RM1-candor-core.md`
+The internal AI-assisted core audit at `process/audits/AUDIT-RM1-candor-core.md`
 ends with a historical lead **PASS** after test-only Clippy repair, but
 explicitly tracks CORE-17, timing/zeroization evidence and future-suite
 conditions. This verdict applies only to that audit's pinned scope and
@@ -404,7 +404,7 @@ The `candor-core` file-bearing object requirements combine **two different bound
 | Per-object content-size ceilings and resource bounds | `padding.rs::bucket_for/pad`; `candor-sealer/src/server/mod.rs` caller caps | **Open T0 review item:** explicitly verify over-limit *content* is refused even if it fits a legal final padded bucket, including `FILE_CONTENT_MAX + 1` and per-profile boundaries. This is a source-review gap, not an assertion of a remotely reachable vulnerability. Any production core change requires independent crypto/security approval; do not change wire formats or the bucket series without an approved decision. |
 | Memory-safe opening of large files | `object.rs::ParsedObject::open_bounded/open_stream`; `stream.rs` staged verified chunks | Run bounded-memory, truncation/final-chunk and failure-injection tests on a disposable host. No large-memory stress run or source-facing anonymous-intake integration result is claimed here. |
 
-No Cargo tests, large allocations, cryptographic operations, Tor trials or protocol changes were performed in this documentation update. The separate audit rotation 26 records the source-level observation for private owner/security triage. The existing independent core audit and human approval gates remain binding; this matrix is only requirement-to-test traceability.
+No Cargo tests, large allocations, cryptographic operations, Tor trials or protocol changes were performed in this documentation update. The separate audit rotation 26 records the source-level observation for private owner/security triage. The existing internal AI-assisted core audit and human approval gates remain binding; this matrix is only requirement-to-test traceability.
 
 ### Case database harness inventory clarification
 
@@ -528,7 +528,7 @@ cargo clippy -p candor-core --all-targets --all-features --locked -- -D warnings
 cargo fmt -p candor-core -- --check
 ```
 
-The source's previous independent candor-core audit file has a recorded
+The source's previous internal AI-assisted candor-core audit file has a recorded
 lead-disposition PASS, but that historical verdict is not a release gate for
 newer integration work. Current mandatory workspace CI and required human
 approvals remain separate and unresolved. Never treat a successful focused

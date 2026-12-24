@@ -2,206 +2,152 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Banned-claims lint (specs/DECISIONS.md §0 honest-language rules).
 
-Scans README.md, docs/**/*.{md,html}, crates/*/README.md and the source UI
-(candor-source-ui locales, templates, src) for:
+Scans the *.md files at the root (not AGENTS.md), docs/** (the planned Pages source),
+crates/*/README.md, the `description` of every crate manifest, and the source UI
+(candor-source-ui locales, templates, static, src) for:
   * absolute claims ('unhackable', '100% secure', 'perfectly anonymous', 'untraceable',
-    'guaranteed anonymity', 'military-grade'): every occurrence is an error unless its
-    exact sentence is in ALLOW for that file;
-  * assurance claims ('audited', 'certified', 'passed ... audit'): an error unless the
-    same clause qualifies them (negated, internal / AI-assisted, or a requirement) or the
-    sentence is in ALLOW. 'Independent audit/review' is itself such a claim: every audit
-    to date is AI-assisted and internal. The work logs in LOGS are exempt from these.
+    'guaranteed anonymity', 'military-grade', 'airtight'): every occurrence is an error;
+  * assurance claims ('audited', 'certified', 'passed ... audit', 'independent' or
+    'external audit/review'): an error unless a qualifier is bound to the claim
+    (claims_rules.py). Every audit to date is AI-assisted and internal.
+The only exceptions are exact sentences in claims_allow.py: ALLOW (honest wording) and DEBT
+(known false wording that waits for its owner, printed on every run).
 
-It is a wording check, not proof that a claim is true. process/ and specs/ are not scanned.
+It is a wording check, not proof that a claim is true. Not scanned: process/, specs/, crate
+SPEC-NOTES.md, comments in manifests, text put together at run time.
 
-Exit codes: 0 clean, 1 violations (or stale ALLOW entries), 2 could not check
-(unreadable input, symlink, or a size/count bound exceeded).
+Exit codes: 0 clean, 1 violations (or stale ALLOW entries), 2 could not check (unreadable or
+unknown input, symlink, a size/count bound exceeded, or an area that yields no file).
 
 Usage: python3 tools/claims_lint.py [--root DIR] [--self-test]
 """
 import argparse
 import collections
-import html
 import pathlib
 import re
 import sys
+import tomllib
 import unittest
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from claims_allow import ALLOW, DEBT  # noqa: E402
+from claims_rules import find  # noqa: E402
+from claims_text import KINDS, blocks  # noqa: E402
+from lint_io import CannotCheck, read, walk  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Work is linear in the input; these bounds keep a hostile file to seconds. Today's tree has
+# 275 files, 18 MB in all, 147 KB in the largest file and 36,000 sentences.
 MAX_FILES = 2000
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 512 * 1024
+MAX_TOTAL = 64 * 1024 * 1024
+MAX_SENTENCES = 250_000
+MAX_HITS = 2000
 
-GLOBS = ("README.md", "docs/**/*.md", "docs/**/*.html", "crates/*/README.md",
-         "crates/candor-source-ui/locales/**/*.ftl", "crates/candor-source-ui/templates/**/*.html",
-         "crates/candor-source-ui/src/**/*.rs")
-
-_SEP = r"[\s\-\u2010-\u2015]*"
-ABSOLUTE = {
-    "unhackable": rf"\bun{_SEP}hackable\b",
-    "100% secure": rf"\b100\s?(%|percent|per cent){_SEP}secure\b",
-    "perfectly anonymous": rf"\bperfect(ly)?{_SEP}anonym(ous|ity)\b",
-    "untraceable": rf"\bun{_SEP}tr(a|ac)eable\b",
-    "guaranteed anonymity": rf"\bguarantee(d|s)?{_SEP}(your\s|complete\s|total\s|full\s)?anonymity\b",
-    "military-grade": rf"\bmilitary{_SEP}grade\b",
+# Every area must yield a file, or the lint would pass by scanning nothing.
+UI = "crates/candor-source-ui"
+AREAS = {
+    "README.md": re.compile(r"README\.md"),
+    "SECURITY.md": re.compile(r"SECURITY\.md"),
+    "root documents": re.compile(r"[^/]+\.md"),
+    "docs/": re.compile(r"docs/.+"),
+    "crate READMEs": re.compile(r"crates/[^/]+/(?:fuzz/)?README\.md"),
+    "crate manifests": re.compile(r"crates/[^/]+/(?:fuzz/)?Cargo\.toml"),
+    "UI catalogue": re.compile(rf"{UI}/locales/.+"),
+    "UI templates": re.compile(rf"{UI}/templates/.+"),
+    "UI sources": re.compile(rf"{UI}/(?:src|static)/.+"),
 }
-ASSURANCE = {
-    "audited": r"\baudited\b(?!\s+access\b)",  # "audited access" = access that is audit-logged
-    "certified": r"\bcertified\b",
-    "audit passed": r"\bpass(ed|es)\b[^.;:]{0,60}?\baudits?\b(?!/)",
-    "independent audit": r"\bindependent(ly)?\s+(\w+\s+)?(audit|auditor|review|reviewer)s?\b",
-}
-ABSOLUTE = {k: re.compile(v, re.I) for k, v in ABSOLUTE.items()}
-ASSURANCE = {k: re.compile(v, re.I) for k, v in ASSURANCE.items()}
-# Qualifiers, searched only in the clause (between , ; : . ( ) and dashes) holding the claim.
-QUALIFIED = re.compile(
-    r"(?i)\b(not|never|nor|no|without|nothing|none|cannot|must|should|"
-    r"requires?d?|pending|internal(ly)?|ai[- ]assisted|ai auditor)\b|n't\b")
-# Work logs that record and quote assurance wording: assurance rules are not applied there
-# (absolute claims still are).
-LOGS = ("docs/audits/", "docs/handoffs/", "docs/CI-QUALIFICATION-RUNBOOK.md")
-CLAUSE_BREAK = re.compile(r"[,;:.()\u2013\u2014]|\s-\s")
-
-# (file, exact normalised sentence, reason). An entry that matches nothing is an error.
-_NEG = "negates the claim"
-LOG_LP = ('SOURCE-SENSITIVE counters (in-memory, monthly), k = 10 primary + complementary suppression audited by exact rational LP against an attacker who knows the suppression pattern, per-channel folding, release history persisted through a caller ReleaseHistory (differencing defence survives restarts), integer (branch-and-bound) disclosure audit, counts only (no magnitude statistics, AUD-RM1-LOG-18), M3 rounding')
-ALLOW = [
-    ("README.md", 'Candor is not "unhackable", "perfectly anonymous" or "untraceable".', _NEG),
-    ("docs/wiki/Home.md", 'Candor is not "unhackable", "perfectly anonymous" or "untraceable".', _NEG),
-    ("docs/index.html", "No system is unhackable or perfectly anonymous; every protection in the design "
-                        "states what it protects, from whom, and what risk remains.", _NEG),
-    ("crates/candor-ekv/README.md", "The source and its tests are distinct from an independently audited and "
-                                    "integrated key-destruction workflow.", _NEG),
-    ("crates/candor-notify/README.md", "Its existence does not establish a complete authenticated, deployed or "
-                                       "audited sender/scheduler integration.", _NEG),
-    ("crates/candor-log/README.md", LOG_LP, "technical: a computation checks the suppression, not a review of Candor"),
-    ("crates/candor-source-ui/README.md", "This does not merge PR #13, substitute for independent review, or "
-                                          "qualify the full workspace.", _NEG),
-]
+NO_TEXT = frozenset(".png .jpg .jpeg .gif .webp .ico .woff2".split())  # images and fonts
+NO_TEXT_NAMES = frozenset({"docs/.nojekyll"})
+SKIP_DIRS = re.compile(r"crates/[^/]+/(?:target|fuzz/(?:target|corpus|artifacts|coverage|seeds))")
 
 Hit = collections.namedtuple("Hit", "file line rule sentence")
 
 
-class CannotCheck(Exception):
-    pass
-
-
 class Result:
     def __init__(self):
-        self.errors, self.allowed, self.files = [], 0, 0
-
-
-def read(path):
-    if path.is_symlink():
-        raise CannotCheck(f"{path}: symlink")
-    with path.open("rb") as f:
-        data = f.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise CannotCheck(f"{path}: larger than {MAX_BYTES} bytes")
-    return data.decode("utf-8")
+        self.errors, self.debt, self.warnings = [], [], []
+        self.allowed = self.files = 0
 
 
 def files(root):
-    found = set()
-    for g in GLOBS:
-        for p in root.glob(g):
-            if p.is_file() or p.is_symlink():
-                found.add(p)
-            if len(found) > MAX_FILES:
-                raise CannotCheck(f"more than {MAX_FILES} files")
-    return sorted(found)
-
-
-BLOCK_START = re.compile(r"\s*([#|>]|[-*+]\s|\d+\.\s|<(p|h\d|li|tr|div|title|meta)\b)", re.I)
-
-
-def blocks(text, per_line):
-    """Yield lists of (line number, line): paragraphs, or single lines for code and catalogs."""
-    cur = []
-    for n, line in enumerate(text.splitlines(), 1):
-        if per_line or not line.strip() or BLOCK_START.match(line):
-            if cur:
-                yield cur
-            cur = []
-        if line.strip():
-            cur.append((n, line))
-            if line.lstrip().startswith(("#", "|")):
-                yield cur
-                cur = []
-    if cur:
-        yield cur
-
-
-BLOCK_TAG = re.compile(r"</?(p|h\d|li|tr|td|th|div|title|table|br)\b[^<>]*>", re.I)
-TAG = re.compile(r"<!--.*?-->|</?[A-Za-z][^<>]*>|<![^<>]*>")
-ATTR_TEXT = re.compile(r'\b(?:content|alt|title|aria-label)="([^"<>]*)"')
-
-
-def clean(line):
-    """Drop markup but keep human-readable attribute values."""
-    line = BLOCK_TAG.sub(lambda m: m.group(0) + " | ", line)
-    line = TAG.sub(lambda m: " " + " ".join(ATTR_TEXT.findall(m.group(0))) + " ", line)
-    line = html.unescape(line).replace("\u201c", '"').replace("\u201d", '"').replace("\u2019", "'")
-    return " ".join(re.sub(r"[*_`]|\\$", "", line).lstrip(" #>-+").split())
-
-
-def sentences(block):
-    """Yield (sentence, offset->line function) for one block."""
-    text, starts = "", []
-    for n, raw in block:
-        part = clean(raw)
-        if part:
-            starts.append((len(text) + (1 if text else 0), n))
-            text = f"{text} {part}" if text else part
-    pos = 0
-    for s in re.split(r'(?<=[.!?])\s+|(?<=[.!?]")\s+|\s*\|\s*', text):
-        if not s:
+    """Sorted (path, kind) of everything in AREAS."""
+    found = sorted(p.name for p in root.glob("*.md") if p.name != "AGENTS.md")
+    found += walk(root, ("crates", "docs"), prune=lambda d: SKIP_DIRS.fullmatch(d) is not None)
+    out, seen = [], set()
+    for rel in found:
+        areas = [a for a, pat in AREAS.items() if pat.fullmatch(rel)]
+        suffix = pathlib.PurePosixPath(rel).suffix
+        if not areas or suffix in NO_TEXT or rel in NO_TEXT_NAMES:
             continue
-        at = text.index(s, pos)
-        pos = at + len(s)
-        yield s, lambda i, at=at: next(n for off, n in reversed(starts) if off <= at + i)
+        kind = "toml" if suffix == ".toml" else KINDS.get(suffix)
+        if kind is None:
+            raise CannotCheck(f"{rel}: unknown file type, so its text is not checked")
+        seen.update(areas)
+        out.append((rel, kind))
+    missing = [a for a in AREAS if a not in seen]
+    if missing:
+        raise CannotCheck(f"nothing to scan for: {', '.join(missing)}")
+    if len(out) > MAX_FILES:
+        raise CannotCheck(f"more than {MAX_FILES} files")
+    return out
 
 
-def clause(sentence, start, end):
-    left = 0
-    for m in CLAUSE_BREAK.finditer(sentence, 0, start):
-        left = m.end()
-    m = CLAUSE_BREAK.search(sentence, end)
-    return sentence[left:m.start() if m else len(sentence)]
+def description(rel, text):
+    """The published description of a manifest, on its own line of the file."""
+    try:
+        value = tomllib.loads(text).get("package", {}).get("description", "")
+    except (tomllib.TOMLDecodeError, AttributeError) as e:
+        raise CannotCheck(f"{rel}: {e}") from e
+    m = re.search(r"(?m)^\s*description\s*=", text)
+    return "\n" * (text.count("\n", 0, m.start()) if m else 0) + str(value)
 
 
-def run_lint(root=ROOT, allow=None):
+def run_lint(root=ROOT, allow=None, debt=None):
     root = pathlib.Path(root).resolve()
+    debt = (DEBT if allow is None else ()) if debt is None else debt
     allow = ALLOW if allow is None else allow
     if not root.is_dir():
         raise CannotCheck(f"{root}: not a directory")
-    res, used = Result(), set()
-    for path in files(root):
-        rel = path.relative_to(root).as_posix()
+    res, used, total, count = Result(), set(), 0, 0
+    known = {(f, s): (table, i) for table in (allow, debt) for i, (f, s, _) in enumerate(table)}
+    todo = files(root)
+    for rel, kind in todo:
+        text = read(root / rel, MAX_BYTES)
+        total += len(text)
+        if total > MAX_TOTAL:
+            raise CannotCheck(f"more than {MAX_TOTAL} characters in all")
+        if kind == "toml":
+            text, kind = description(rel, text), "md"
         res.files += 1
-        allowed = {s: i for i, (f, s, _) in enumerate(allow) if f == rel}
-        for block in blocks(read(path), per_line=path.suffix in (".rs", ".ftl")):
-            for sentence, line_of in sentences(block):
-                found = []
-                for rule, pat in ABSOLUTE.items():
-                    found += [(rule, m) for m in pat.finditer(sentence)]
-                for rule, pat in () if rel.startswith(LOGS) else ASSURANCE.items():
-                    found += [(rule, m) for m in pat.finditer(sentence)
-                              if not QUALIFIED.search(clause(sentence, m.start(), m.end()))]
+        for block in blocks(text, kind):
+            for sentence, at in block.sentences():
+                count += 1
+                if count > MAX_SENTENCES:
+                    raise CannotCheck(f"{rel}: more than {MAX_SENTENCES} sentences in all")
+                found = find(sentence)
                 if not found:
                     continue
-                if sentence in allowed:
-                    used.add(allowed[sentence])
-                    res.allowed += len(found)
+                if (rel, sentence) in known:
+                    used.add((rel, sentence))
+                    if known[rel, sentence][0] is allow:
+                        res.allowed += len(found)
+                    else:
+                        res.debt.append(Hit(rel, block.line(at), found[0][1], sentence))
                     continue
-                res.errors += [Hit(rel, line_of(m.start()), rule, sentence) for rule, m in found]
-    res.errors += [Hit(f, 0, "stale allow entry", s) for i, (f, s, _) in enumerate(allow)
-                   if i not in used and (root / f).is_file()]
+                res.errors += [Hit(rel, block.line(at + i), rule, sentence) for i, rule in found]
+                if len(res.errors) > MAX_HITS:
+                    raise CannotCheck(f"{rel}: more than {MAX_HITS} violations")
+    here = {rel for rel, _ in todo}
+    res.errors += [Hit(f, 0, "stale allow entry", s) for f, s, _ in allow if f in here and (f, s) not in used]
+    res.warnings += [f"{f}: DEBT entry matches nothing, remove it: {s[:120]}" for f, s, _ in debt
+                     if f in here and (f, s) not in used]
     res.errors.sort()
     return res
 
 
 def self_test():
-    suite = unittest.defaultTestLoader.discover(str(ROOT / "tools" / "tests"), "test_claims_lint.py")
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tools" / "tests"), "test_claims_*.py")
     return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
 
 
@@ -214,12 +160,17 @@ def main(argv):
         return self_test()
     try:
         res = run_lint(args.root)
-    except (CannotCheck, OSError, UnicodeDecodeError) as e:
+    except (CannotCheck, OSError) as e:
         print(f"CANNOT CHECK {e}", file=sys.stderr)
         return 2
+    for h in res.debt:
+        print(f"DEBT  {h.file}:{h.line}: {h.rule}: {h.sentence[:200]}")
+    for w in res.warnings:
+        print(f"WARN  {w}")
     for h in res.errors:
         print(f"ERROR {h.file}:{h.line}: {h.rule}: {h.sentence[:200]}")
-    print(f"{res.files} files; {len(res.errors)} errors; {res.allowed} allow-listed matches")
+    print(f"{res.files} files; {len(res.errors)} errors; {res.allowed} allow-listed matches; "
+          f"{len(res.debt)} known debt")
     return 1 if res.errors else 0
 
 
