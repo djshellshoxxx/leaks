@@ -126,6 +126,19 @@ the lemma is not vacuous.
 
 The queries were not weakened to make these pass. Each needs a decision by the spec owner.
 
+**Second check against the Rust code (tree `a320644`).** A separate AI agent context tried to
+disprove findings 1 to 3 by reading the code and specs. No proof of concept was built. The models
+give the attacker more than the current system does:
+
+| Finding | Result of the second check | Severity it gave |
+|---|---|---|
+| R2 | A flaw of the specified wire format, but no useful attack found on the existing code: `open_reply` requires the signed `mailbox_id` to match, the sealer derives it from the passphrase, and an attacker who already holds the passphrase gains nothing further | Info to Low |
+| R5 | Real only with the intake host compromised. A source acting alone gains nothing, because the intake refuses a `mailbox_id` that is already taken. Also noted: the intake stores `src_pk`, which 04 §11.4 says it does not | Medium to Low |
+| R3 | Confirmed | Medium |
+
+One fix covers R2 and R5 without signing `src_pk`: put `channel_id` and the hash of the original
+submission object in the signed inner map. That variant is not modelled here.
+
 1. **R2, reply channel not signed (m2-reply).** The K08 signature of a reply covers H(CoreHeader)
    and inner keys 1 to 7. For a REPLY the header has `channel_id = 0`, and no inner key holds the
    channel (04 §13.5). The channel is only in the `info` of the HPKE stanza, and HPKE base mode
