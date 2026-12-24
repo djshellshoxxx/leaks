@@ -32,12 +32,13 @@ contexts of the same model family; this is not human or external review).
 |---|---|---|---|---|---|
 | G1 dependency advisories | `wip/deps` | `Cargo.lock`, version pins in `crates/*/Cargo.toml`, `crates/candor-safefs` | T0/T1 | 15 RustSec advisories, `zip` 4 to 9; no `cargo-vet` or `deny.toml` change | building |
 | G2 CI gates | `wip/ci` | `.github/workflows`, `scripts` | T2 (Release/Supply-chain owner review) | live PostgreSQL suites, deploy checks, missing fuzz targets, `deny.toml` expiry check | building |
+| K1 key-directory verifier | `wip/kd` | new `crates/candor-kd`, `crates/candor-sealer` | T0/T1 | structural move of `server::{kd,merkle,directory}` and the strict CBOR decoder they use; no behaviour change; the sealer re-exports every public path | building |
 | G3 repository lints | `wip/lints` | `tools` | T2 | licence boundary, banned claims, test-ID map | building |
 
 ## Round 2 (planned; scopes and acceptance checks in `process/ROADMAP-GAP-MAP.md`)
 
-A unit starts only when everything it needs is integrated. `kd-verifier` waits for the owner:
-`AGENTS.md` step 5 defers key-lifecycle refactors.
+A unit starts only when everything it needs is integrated. The move half of `kd-verifier` runs now
+as K1; its behaviour half (sealer shutdown drain) stays a separate later unit.
 
 | Unit | Exclusive paths | Needs |
 |---|---|---|
@@ -58,6 +59,13 @@ A unit starts only when everything it needs is integrated. `kd-verifier` waits f
 | candorctl | crates/candorctl (new) | casedb, audit, platform, daemons |
 | core-low | `crates/candor-core` | dependency-advisories, web |
 | api-pipeline | crates/candor-api (new) | authz, casedb, audit |
+
+## Owner decisions
+
+| Date | Decision |
+|---|---|
+| 2026-12-24 | The key-directory verifier may move from `candor-sealer` into its own crate with the code unchanged and a separate audit. This is an exception to `AGENTS.md` "Safe sequencing" step 5 for this move only. |
+| 2026-12-24 | Commit SHAs on the integration branch stay as they are, because the audit files cite them. No sign-off rebase. The `dco` job therefore stays red on pull request 19 until the owner records an attestation for the commits it lists. |
 
 Shared files (`Cargo.lock`, `supply-chain/config.toml` `[policy.*]` blocks, `process/STATUS.md`,
 this file) are changed only by the coordinator at integration, except first-party lock edges and
