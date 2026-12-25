@@ -297,6 +297,25 @@ class Lint(unittest.TestCase):
             )
             self.assertIn(f"LW004 candor-app: crates/candor-app/{where}/t/h.rs:1 allows clippy::todo", got)
 
+    def test_redirect_into_a_non_production_directory(self):
+        for source in ('#[path = "../tests/h.rs"]\npub mod h;', 'include!("../tests/h.rs");'):
+            got = self.findings(
+                {
+                    "crates/candor-app/src/lib.rs": f"#![forbid(unsafe_code)]\n{source}\n",
+                    "crates/candor-app/tests/h.rs": "#![allow(clippy::todo)]\n",
+                }
+            )
+            self.assertIn("LW004 candor-app: crates/candor-app/tests/h.rs:1 allows clippy::todo", got, source)
+
+    def test_redirect_inside_test_code_changes_nothing(self):
+        got = self.findings(
+            {
+                "crates/candor-app/src/lib.rs": '#![forbid(unsafe_code)]\n#[cfg(test)]\n#[path = "../tests/h.rs"]\nmod h;\n',
+                "crates/candor-app/tests/h.rs": "#![allow(clippy::todo)]\n",
+            }
+        )
+        self.assertEqual(got, [])
+
     def test_test_directories_are_not_production(self):
         got = self.findings({"crates/candor-app/tests/it.rs": "#![allow(clippy::todo)]\n"})
         self.assertEqual(got, [])

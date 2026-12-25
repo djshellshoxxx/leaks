@@ -52,7 +52,7 @@ from floor import (  # noqa: E402
     WORKSPACE_FLOOR,
     min_tier,
 )
-from rustscan import attributes, strip_rust, test_only_files, test_regions  # noqa: E402
+from rustscan import REDIRECT_RE, attributes, strip_rust, test_only_files, test_regions  # noqa: E402
 
 TIERS = {"T0": 0, "T1": 1, "T2": 2}
 LEVELS = {"allow": 0, "warn": 1, "deny": 2, "forbid": 3}
@@ -262,6 +262,14 @@ def dependency_names(manifest: dict) -> set[str]:
     return names
 
 
+def redirects(code: str) -> bool:
+    """True if stripped source holds #[path] or include! outside test code."""
+    live = list(code)
+    for a, b in test_regions(code)[0]:
+        live[a:b] = " " * (b - a)
+    return REDIRECT_RE.search("".join(live)) is not None
+
+
 def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> None:
     workspace = read_toml(root / "Cargo.toml").get("workspace", {}).get("lints", {})
     crates = sorted({f.split("/")[1] for f in files if f.startswith("crates/") and f.count("/") >= 2})
@@ -328,6 +336,9 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
         # A manifest target in such a directory makes it production: its modules lie there too.
         skipped = tuple(prefix + d for d in NOT_PRODUCTION_DIRS if not any(c.startswith(prefix + d) for c in custom))
         production = {f: code for f, code in stripped.items() if not f.startswith(skipped)}
+        # #[path] or include! in production code can pull any of those files in: then skip none.
+        if any(redirects(code) for code in production.values()):
+            production = stripped
         check_allows(crate, production, set(custom), crate in allow, findings)
 
         if crate in allow:
