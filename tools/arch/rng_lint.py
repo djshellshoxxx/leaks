@@ -7,10 +7,11 @@ or libc wrappers, OsRng); "no other RNG crate or constant-seeded generator in tr
 code". Every crate here is Trust Path. Exceptions are exact lines in rng_allow.toml.
 
 Text-level, not a parser: it does not expand macros, does not see transitive dependencies
-and cannot recognise a hand-written generator. Test code (crates/*/tests, crates/*/fuzz,
+and cannot recognise a hand-written generator. Spaces and line breaks around `::` and `use`
+declarations split over lines are joined before matching. Test code (crates/*/tests, crates/*/fuzz,
 #[cfg(test)] items and modules) and dev-dependencies are exempt. A file that production code
 pulls in with `include!`, `#[path]` or a manifest target path is production code wherever it
-lies; a target that cannot be resolved is exit 2.
+lies; a target that cannot be resolved, or `include` imported under another name, is exit 2.
 
   RN001  dependency on an RNG crate other than getrandom
   RN002  RNG API of another generator in non-test code
@@ -18,6 +19,7 @@ lies; a target that cannot be resolved is exit 2.
   RN004  getrandom backend replaced
   RN005  uuid feature that generates identifiers internally
   RN006  stale or malformed allow entry
+  RN007  shipped path dependency on something other than a scanned crates/* crate
 
 Usage: python3 tools/arch/rng_lint.py [--root DIR]
 """
@@ -32,6 +34,9 @@ APPROVED_CRATES = frozenset({"getrandom"})
 RNG_CRATES = frozenset({"fastrand", "nanorand", "oorandom", "wyhash", "turborand", "nanoid", "urandom",
                         "xorshift", "xoshiro", "mt19937", "ring"})
 RNG_NAME = re.compile(r"(^|[-_])(rand|rng|random)($|[-_])|rand($|[-_])|rng($|[-_])|^rand")
+# Generator names that stay recognisable inside a longer crate name (xorshift-rs, xoshiro256).
+GENERATOR_NAME = re.compile(r"(^|[-_])(fastrand|nanorand|oorandom|tinyrand|wyrand|wyhash|turborand|nanoid|urandom"
+                            r"|xorshift|xoshiro|mt19937)(\d+\w*)?($|[-_])")
 UUID_FEATURES = frozenset({"v4", "v7", "fast-rng", "rng", "rng-rand"})
 
 GENERATORS = r"fastrand|nanorand|oorandom|tinyrand|wyrand|rand_chacha|rand_pcg|rand_xoshiro|rand_xorshift|rand_distr|urandom|xorshift|xoshiro|mt19937"
@@ -39,9 +44,10 @@ RAND_ITEMS = r"rng|random\w*|thread_rng|rngs|prelude|distr|distributions|seq|Rng
 PATTERNS = [(re.compile(p), what) for p, what in (
     (rf"(?<![\w])(?:{GENERATORS})\b\s*(?:::|;|as\b)", "another generator crate"),
     # `rand::` alone may be a local module (candor-sealer has one), so name the items.
-    (rf"(?<![\w:>])rand::(?:(?:{RAND_ITEMS})\b|\{{)|(?<![\w>])::rand::|\b(?:extern\s+crate|use)\s+rand\s*(?:;|as\b)",
+    (rf"(?<![\w:>])rand::(?:(?:{RAND_ITEMS})\b|\{{)|(?<![\w>])::rand::|\b(?:extern\s+crate|use)\s+(?:::)?rand\s*(?:;|as\b)"
+     r"|\buse\s+(?:::)?\{[^{};]*?(?<![\w:])(?:::)?rand\s*(?:[,}]|as\b)",
      "the rand crate"),
-    (r"\b(?:openssl|ring|boring|aws_lc_rs)::(?:rand\b|\{[^}]*\brand\b)|\brand(?:_priv)?_bytes\b",
+    (r"\b(?:openssl|ring|boring|aws_lc_rs)::(?:rand\b|\{[^}]*\brand\b)|\brand(?:_priv)?_bytes\b|\bRAND_(?:priv_|pseudo_)?bytes(?:_ex)?\b",
      "another library's randomness API"),
     (r"\b(?:thread_rng|ThreadRng|StdRng|SmallRng|StepRng|mock_rng)\b", "another generator"),
     (r"\b(?:SeedableRng|seed_from_u64|(?:ChaCha\d+|Xoshiro\w+|Pcg\w+)Rng)\b", "a seeded generator"),
@@ -53,6 +59,17 @@ ANY_RAND = re.compile(r"(?<![\w:>])rand::")
 LOCAL_RAND = re.compile(r"\bmod\s+(?:r#)?rand\b")
 DEVICE = re.compile(r"/dev/u?random")
 BACKEND = re.compile(r"getrandom_backend|__getrandom(?:_v\d+)?_custom|register_custom_getrandom")
+CONCAT = re.compile(r"\bconcat\s*!\s*[(\[{]")
+INCLUDE_ALIAS = re.compile(r"\buse\b[^;]*\binclude\s+as\b")
+# A `use` declaration still waiting for its `;`.
+OPEN_USE = re.compile(r"(?:^|[;{}\]]\s*)(?:pub(?:\s*\([^)]*\))?\s+)?use\b(?!\s*<)[^;]*$")
+# A `::` goes on with a path only after a name or a generic-closing `>`. After a keyword, a
+# lifetime, an arrow, a shift or a comparison it starts one, and the space there is kept:
+# the patterns tell a leading `::rand` from `x::rand` by what stands before it.
+KEYWORDS = "use|as|in|return|dyn|impl|where|match|if|else|break|yield|for|mut|ref|move|while|let|pub"
+PATH_GOES_ON = re.compile(rf"((?<![\w'])(?!(?:{KEYWORDS})\b)\w+|(?<![-=>\s])>)\s+::")
+# The same roots written without the space.
+UNSPACED_ROOT = re.compile(rf"(\b(?:{KEYWORDS})|=>|->|>>)::")
 
 
 # A string literal argument of include! or of `path =`.
@@ -64,7 +81,7 @@ MOD_ITEM = re.compile(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?\w+\s*;")
 
 def mask(text):
     """(`text` with comments and literals blanked, same length and line breaks,
-    spans of the string literals)."""
+    spans of the string and character literals)."""
     out, strings, pos = [], [], 0
     while m := rustscan.RUST_TOKEN_RE.search(text, pos):
         end = m.end()
@@ -77,7 +94,7 @@ def mask(text):
                     break
                 depth += 1 if edge.group() == "/*" else -1
                 end = edge.end()
-        elif m.lastgroup in ("string", "raw"):
+        elif m.lastgroup in ("string", "raw", "char"):
             strings.append((m.start(), end))
         out += [text[pos:m.start()], re.sub(r"[^\n]", " ", text[m.start():end])]
         pos = end
@@ -93,22 +110,56 @@ def without_tests(code):
     return "".join(live)
 
 
+def logical_lines(code):
+    """(first line number, text) of `code`, with a path split around `::` and a `use`
+    declaration split over lines joined, and the spaces inside a path around `::` removed."""
+    def tidy(text):
+        text = PATH_GOES_ON.sub(r"\1::", re.sub(r"::\s*", "::", text))
+        return UNSPACED_ROOT.sub(r"\1 ::", text)
+
+    start, text = 0, ""
+    for number, line in enumerate(code.split("\n"), 1):
+        line = line.strip()
+        if not line:
+            continue
+        if text and (OPEN_USE.search(text) or text.endswith("::")
+                     or line.startswith("::") and (text[-1].isalnum() or text[-1] in "_>")):
+            text = f"{text} {line}"
+            continue
+        if text:
+            yield start, tidy(text)
+        start, text = number, line
+    if text:
+        yield start, tidy(text)
+
+
 def production_lines(stripped, test_files):
-    """(path, line number, stripped line) of every line, test-only items blanked."""
+    """(path, line number, logical line) of the code, test-only items blanked."""
     for path, code in stripped.items():
         if path in test_files:
             continue
-        for number, line in enumerate(without_tests(code).split("\n"), 1):
-            yield path, number, line.strip()
+        for number, line in logical_lines(without_tests(code)):
+            yield path, number, line
+
+
+def concatenations(text, code, literals):
+    """(offset, joined literal arguments) of each concat! in `code`."""
+    for m in CONCAT.finditer(code):
+        opening = code[m.end() - 1]
+        end = rustscan._closing(code, m.end() - 1, opening, {"(": ")", "[": "]", "{": "}"}[opening])
+        parts = [re.sub(r"""^[^"']*["']|["']#*$""", "", text[a:b]) for a, b in literals if m.start() <= a < end]
+        yield m.start(), "".join(parts)
 
 
 def device_reads(text):
-    """Line numbers of string literals outside tests and comments that name a random device."""
-    code, strings = mask(text)
+    """Line numbers of string literals and concat! calls outside tests and comments that
+    name a random device."""
+    code, literals = mask(text)
     tests = rustscan.test_regions(code)[0]
-    for a, b in strings:
-        if DEVICE.search(text[a:b]) and not any(x <= a < y for x, y in tests):
-            yield text.count("\n", 0, a) + 1
+    named = [(a, text[a:b]) for a, b in literals]
+    for at, value in [*named, *concatenations(text, code, literals)]:
+        if DEVICE.search(value) and not any(x <= at < y for x, y in tests):
+            yield text.count("\n", 0, at) + 1
 
 
 def path_attributes(path, code, text):
@@ -145,6 +196,9 @@ def redirects(path, text):
             raise CannotCheck(f"{where}: '{literal}' leaves the repository")
         return target
 
+    if alias := INCLUDE_ALIAS.search(code):
+        line = text.count("\n", 0, alias.end()) + 1
+        raise CannotCheck(f"{path}:{line}: include! imported under another name cannot be followed")
     for m in re.finditer(r"\binclude\s*!", code):
         yield resolve(INCLUDE_ARG.match(text, m.start()), m.start())
     for start, _, literal, _ in path_attributes(path, code, text):
@@ -245,8 +299,11 @@ def check_manifests(cargo, allow, used, errors):
             name = edge.package
             if edge.kind == "dev-dependencies":
                 continue
+            if edge.target is not None and edge.target not in cargo.crates:
+                errors.append(("RN007", f"{where}: {edge.kind} path '{edge.target}' of '{edge.name}' "
+                                        "is not a scanned crates/* crate"))
             if edge.target is None and name not in APPROVED_CRATES \
-                    and (name in RNG_CRATES or RNG_NAME.search(name)):
+                    and (name in RNG_CRATES or RNG_NAME.search(name) or GENERATOR_NAME.search(name)):
                 if (where, name) in allow:
                     used.add((where, name))
                 else:

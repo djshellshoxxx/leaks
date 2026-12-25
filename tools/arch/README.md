@@ -28,8 +28,13 @@ Not covered: external dependencies (for example "only candor-core calls crypto p
 Enforces 04 §23.4 and CRYPTO-033: `getrandom(2)` is the only source in non-test code. `rng_allow.toml` holds the one exception, the deterministic dummy-slot expansion of 04 §13.2.
 27 §12.5 and IMPL-00 §4.7 are stricter (everything through `candor_core`); this lint does not enforce that, and several crates call `getrandom` directly.
 It reads text, not a syntax tree: no macro expansion, no transitive dependencies, no detection of hand-written or time-seeded generators.
-RNG crates are recognised by a name pattern and a short list, not by what they do; an API reached through an alias or a grouped import split over lines is missed.
-Files pulled in with `include!`, `#[path]` or a manifest target path are scanned as production code; a target that cannot be resolved is exit 2.
+RNG crates are recognised by a name pattern and a short list, not by what they do.
+Spaces and line breaks around `::`, and `use` declarations split over lines, are joined before matching, and an allow entry names the joined line.
+Still missed: an API reached through an alias or a re-export (`use libc as c;`), C library generators other than `RAND_bytes` and its variants (`libc::rand`, `arc4random`), and `rand` inside a nested `use` group.
+A device path is found in one literal or in the literals of one `concat!`; one built at run time (`join`, `format!`, a byte array, escapes) or through a renamed `concat!` is not.
+Files pulled in with `include!`, `#[path]` or a manifest target path are scanned as production code; a target that cannot be resolved, or `include` imported under another name, is exit 2.
+A shipped path dependency that is not a `crates/*` crate (outside the directory, or a fuzz crate) is RN007, because its sources are not scanned.
+`[patch]`, `[replace]`, cargo-config `paths` and workspace members outside `crates/*` are not looked at here; `tools/license_boundary_lint.py` reports them.
 A replaced `getrandom` backend is looked for in manifests, cargo config, make, shell and CI files of the tree, not in the environment of whoever builds.
 It is not the vendored Semgrep rule set of ST-008, which is not built.
 

@@ -3,9 +3,11 @@
 """Decides which parts of a file or an audit line can count as regression-test evidence.
 
 Text that says something is not covered, commented-out tests and skipped or ignored tests are
-not evidence. Line-based and textual, like the reports that use it. Denials are recognised only
-in the English phrasings matched below, so this does not fail closed on free text: other wording,
-or a denial on another line, still counts. A match that only describes behaviour is dropped too.
+not evidence. Line-based and textual, like the reports that use it. A clause that both negates
+and speaks about testing is dropped, whether or not the negation is aimed at the test, so some
+real evidence is lost on purpose. Only English is read; wording without such a pair of words, a
+denial in another sentence without a status word after the id, or one on another line still
+counts.
 """
 import re
 
@@ -21,7 +23,7 @@ _DENIAL = re.compile(
     r"|\bfail(?:s|ed|ing)?\s+to\s+(?:\w+\s+)?(?:cover|test|exercise)"
     r"|\b(?:no|without)\s+(?:\w+\s+){0,2}coverage"
     r"|\b(?:lack|need)(?:s|ed|ing)?\s+(?:\w+\s+){0,3}(?:tests?|coverage)"
-    r"|\b(?:fixme|tbd))\b")
+    r"|\b(?:fixme|tbd|tba|untestable|unexercised|unasserted|no\s+(?:\w+\s+)?regression))\b")
 # Audit lines only; in a code comment "never reached" usually describes behaviour.
 _NOT_COVERING = re.compile(r"(?i)(?:\b(?:not|never)|n't)\s+(?:\w+\s+){0,2}reach(?:es)?\b")
 # "No regression test. See `x`.": the pointer belongs to the denial before it.
@@ -33,6 +35,47 @@ _OUTRIGHT = re.compile(
     r"|(?:\b(?:not|never|no)|n't)\s+(?:\w+\s+){0,2}(?:covered|implemented|tested|exercised|automated|yet)\b")
 _ABOUT_TESTS = re.compile(r"(?i)\b(?:tests?|coverage)\b")
 _CLAUSE = re.compile(r";|(?<!\\)\||(?<=[.!?])\s+")
+# Fail closed: a negation and a word about testing in one clause, whatever their order.
+_NEGATION = re.compile(
+    r"(?i)\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|unable|impossible|missing|absent|xxx"
+    r"|lack\w*|fail(?:s|ed|ing)?\s+to|zero\s+(?:tests?|coverage)|to\s+be\s+(?:written|added|done)"
+    r"|(?:will|should)\s+(?:\w+\s+)?(?:add|have)|need\w*\s+(?:testing|verification|verifying)"
+    r"|(?:tests?|testing)\s+(?:\w+\s+)?later"
+    r"|(?:tests?|coverage)(?:\s+for\s+\S+)?\s+(?:(?:is|was|were|got|has\s+been|have\s+been)\s+)?"
+    r"(?:removed|deleted|disabled|dropped|ignored|skipped|quarantined|commented\s+out|omitted|outstanding|needed"
+    r"|still\s+(?:needed|to\s+(?:do|be\s+done)))"
+    r"|to\s+be\s+(?:tested|covered|verified)|unwritten|non[- ]?(?:existent|tested)"
+    r"|partial(?:ly)?\s+(?:tested|covered|coverage|verified|exercised))\b|n't\b")
+_TESTING = re.compile(
+    r"(?i)\b(?:tests?|tested|testing|testable|coverage|covers?|covered|covering|exercis\w*|checked|verif(?:ied|ies|ying|ication)|(?:to|can|could|not|never)\s+verify"
+    r"|asserts|asserted|asserting|assertions?|reproduc\w+|validated|demonstrated|proven)\b")
+# A status, given to a finding ("<id>: deferred") or to its regression ("regression: none"),
+# needs no word about testing. What follows the status word tells it from a description
+# ("deferred deletions are retried", "not written to disk").
+_NOT_DONE = (r"(?:(?:never|not)(?:[ _]+yet)?(?:[ _]+been)?[ _]+"
+             r"(?:done|run|written|added|started|verified|checked|tested|covered|implemented|exercised|automated)"
+             r"|not[ _]+yet)")
+_IDLE = (r"(?:none|n/a|tbd|unverified|unchecked|waived|absent|missing|pending|deferred|skipped|planned"
+         r"|omitted|outstanding|needed)")
+_ENDS = r"$|[).,;:|(\[\u2013\u2014]|-{1,2}\s|(?:yet|here|so\s+far|for\s+now)\b"
+_GIVEN = (r"[`*]*(?:\s*(?:[:=|(\u2013\u2014]|-{1,2}(?=\s))|\s+(?:is|are|was|were|remains?|stays?|has|have)\b)?"
+          r"[\s`*]*(?:(?:is|still|currently)\s+)*"
+          rf"(?:{_IDLE}[`*]*(?=\s*(?:{_ENDS}|(?:to|until)\b))|{_NOT_DONE}[`*]*(?=\s*(?:{_ENDS})))")
+_ONE_ID = r"[A-Z]{3,4}-\d{2}(?:/\d{2})*"
+_STATUS = re.compile(
+    rf"(?i)(?<![A-Za-z0-9_]){_ONE_ID}"
+    rf"(?:[`*]*(?:\s*(?:,|&|\+)|\s+and\b)(?:\s*and\b)?\s*[`*]*(?:AUD-(?:[A-Z0-9]+-)*)?{_ONE_ID})*{_GIVEN}")
+_REGRESSION = re.compile(rf"(?i)\bregression(?:\s+tests?)?(?:\s+for\s+\S+)?{_GIVEN}")
+# Audit lines only: a cited name said to be gone ("`x` was deleted").
+_GONE = re.compile(
+    r"(?i)`[^`]+`\s*(?:\([^)]*\)\s*)?(?:(?:is|was|are|were|has|have|been|got|still)\s+)*"
+    rf"(?:{_NOT_DONE}|missing|deleted|removed|skipped|disabled|ignored|commented\s+out)(?=\s*(?:{_ENDS}))")
+# Identifiers are names, not prose: backticked words and snake_case.
+_CODE = re.compile(r"`[^`]*`|\b[a-z0-9]*_[a-z0-9_]*\b")
+_JOINED = re.compile(r"(?<=[A-Za-z])[-_](?=[A-Za-z])")
+_BARE_CONTRACTION = re.compile(
+    r"(?i)\b(doesn|isn|wasn|aren|weren|don|didn|hasn|haven|hadn|couldn|wouldn|shouldn|can|won)t\b")
+_SPLIT_UN = re.compile(r"(?i)\b(un)-(?=(?:tested|covered|verified|checked|written|exercised|implemented)\b)")
 
 _IGNORED = re.compile(
     r"(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*"
@@ -49,16 +92,30 @@ def _blank(chunk):
     return "\n" * chunk.count("\n")
 
 
-def says_not_covered(line):
-    return bool(_NO_TEST.search(line) or _DENIAL.search(line)
+def _plain(line):
+    """One spelling for apostrophes, contractions that lack one, and "un-tested"."""
+    line = _BARE_CONTRACTION.sub(r"\1't", line.replace("\u2019", "'"))
+    return _SPLIT_UN.sub(r"\1", line)
+
+
+def _denies(line):
+    return bool(_NO_TEST.search(line) or _DENIAL.search(line) or _STATUS.search(line) or _REGRESSION.search(line)
                 or NOT_COVERED_RE.search(line) and (_OUTRIGHT.search(line) or _ABOUT_TESTS.search(line)))
+
+
+def says_not_covered(line):
+    line = _plain(line)
+    prose = _JOINED.sub(" ", _CODE.sub(" ", line))  # "unit-test", "not-tested"
+    return _denies(line) or _denies(prose) or any(
+        _NEGATION.search(c) and _TESTING.search(c) for c in _CLAUSE.split(prose))
 
 
 def affirmed(line):
     """An audit line without the clauses that deny a test, or that only point on from one."""
     kept, denied = [], False
-    for c in _CLAUSE.split(line):
-        denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or denied and _POINTER.match(c))
+    for c in _CLAUSE.split(_plain(line)):
+        denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or _GONE.search(c)
+                      or denied and _POINTER.match(c))
         if not denied:
             kept.append(c)
     return "; ".join(kept)
