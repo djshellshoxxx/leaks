@@ -106,6 +106,12 @@ component = "C-12"
 reason = "case database schema, migrations, access layer"
 
 [[rule]]
+path = "crates/candor-health/"
+tier = "T1"
+component = "C-25"
+reason = "health agent and collector: fail-closed actions and strict result schema (IMPL-RM5: T1)"
+
+[[rule]]
 path = "crates/candor-intake-store/"
 tier = "T1"
 component = "C-08"
