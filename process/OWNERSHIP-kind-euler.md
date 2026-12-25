@@ -24,6 +24,9 @@ human review, not an external audit, and it clears no gate.
 | supply-chain checks | `tools/supply/`, `docs/REPRODUCIBILITY.md` | T1 | RM0-05, RM0-17, RM0-19, RM0-20, RM7 R25 (comparison tool and status only) |
 | architecture lints | `tools/arch/` | T1 | RM0-09 (crate layering), ST-007, ST-008 |
 | QA and operator docs | `qa/`, `docs/operator/` | T1 / docs | RM6 S6 (test plan), C-37 site template and check, runbooks |
+| health agent library | `crates/candor-health` | T1 | RM5-11, RM2-17, RM2-24 (claimed 2026-12-25, being built) |
+| HTTP hostile-request harness | `tools/load/` | T2 | RM2-09, ST-075, ST-101 (claimed 2026-12-25, being built) |
+| reference external watcher | `tools/watcher/` | T2 | ST-155, CE F33 (claimed 2026-12-25, being built) |
 
 Round two ran out of agent quota before its last fixes were re-tested. The supply-unit fix and a
 follow-up fix to the C-37 first-warning rule were finished or checked in the coordinating
