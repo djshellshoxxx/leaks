@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Expected outcomes and verdicts. Every outcome requires the server to close the
-connection, with at most one complete response and nothing after it (07 §5.1)."""
+connection (both directions), with at most one complete response and nothing after
+it (07 §5.1)."""
 from dataclasses import dataclass
 
 import wire
@@ -38,6 +39,8 @@ def judge(expect, result):
     if responses and not responses[0].complete:
         return FAIL, "truncated response"
     if not result.closed:
+        if result.eof:
+            return FAIL, "the server ended its side but had not closed the connection after the margin"
         return FAIL, f"connection still open after {result.elapsed:.1f} s"
     if not responses:
         reason = f"closed without a response after {result.elapsed:.1f} s"

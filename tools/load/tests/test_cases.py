@@ -95,6 +95,33 @@ class AllCases(unittest.TestCase):
         self.assertEqual(verdict, judge.INCONCLUSIVE, reason)
         self.assertIn("0 of 4", reason)
 
+    def test_every_case_fails_against_a_server_that_only_shuts_its_write_side(self):
+        with fakes.HalfClose(QUICK) as server:
+            for case in cases.ALL:
+                with self.subTest(case=case.id):
+                    verdict, reason = run(case, server, hold=4)
+                    self.assertEqual(verdict, judge.FAIL, reason)
+
+    def test_hold_needs_the_held_connections_released(self):
+        class KeepsUnanswered(fakes.HalfClose):
+            def keeps(self, answered):
+                return not answered
+
+        with KeepsUnanswered(QUICK) as server:
+            self.assertEqual(run(cases.by_id("control-get"), server)[0], judge.PASS)
+            verdict, reason = run(cases.by_id("slow-hold"), server, hold=4)
+        self.assertEqual(verdict, judge.FAIL, reason)
+        self.assertIn("4 of 4 held", reason)
+
+    def test_each_duplicate_refusal_has_a_case_that_sees_it_missing(self):
+        repeats_fetch_site = {"unique_fields": fakes.UNIQUE - {b"sec-fetch-site"}}
+        repeats_pre_cookie = {"unique_cookies": (b"__Host-cs=",)}
+        for case_id, fault in (("fetch-site-twice", repeats_fetch_site), ("pre-cookie-twice", repeats_pre_cookie)):
+            with self.subTest(case=case_id), type("Tolerant", (fakes.Strict,), fault)(QUICK) as server:
+                verdict, reason = run(cases.by_id(case_id), server)
+                self.assertEqual(verdict, judge.FAIL, reason)
+                self.assertIn("status 200", reason)
+
     def test_controls_fail_against_a_server_that_refuses_everything(self):
         with fakes.Deny() as server:
             for case in cases.ALL:

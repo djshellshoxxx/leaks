@@ -54,8 +54,9 @@ def _body_trickle(env, deadline):
 
 
 def _wait_hangups(env, socks, seconds):
-    """Wait up to `seconds`, reading nothing, for the server to close each socket. Gives
-    the time each close was seen; a socket that is not in the result is still open."""
+    """Wait up to `seconds`, reading nothing, for the server to end each stream. Gives
+    the time each end was seen; a socket that is not in the result has none. An end may
+    be a write-side shutdown only: `wire.still_open` tells whether it was a close."""
     if env.budget.remaining() < seconds:
         clipped, seconds = True, env.budget.remaining()
     else:
@@ -94,7 +95,7 @@ def _slow_read(env):
         _send(env, sock, env.proxy() + get(env))
         if sock not in _wait_hangups(env, [sock], deadline):
             return judge.FAIL, f"not closed after {deadline:.0f} s with nothing read"
-        return judge.judge(judge.accepted(), wire.drive(sock, env.budget, [], env.limits.response))
+        return judge.judge(judge.accepted(), env.drive(sock, [], env.limits.response))
 
 
 def _hold(env):
@@ -115,12 +116,15 @@ def _hold(env):
         rest = [sock for sock in opened if sock not in gone]
         gone |= _wait_hangups(env, rest, max(0, start + deadline - time.monotonic()))
         first = min((at - opened[sock] for sock, at in gone.items()), default=deadline)
+        unreleased = len(wire.still_open(list(gone), env.budget, env.limits.margin))
     finally:
         for sock in opened:
             sock.close()
-    still_open = env.hold - len(gone)
-    if still_open:
-        return judge.FAIL, f"{still_open} of {env.hold} held connections not closed after {deadline:.0f} s"
+    unended = env.hold - len(gone)
+    if unended:
+        return judge.FAIL, f"{unended} of {env.hold} held connections not closed after {deadline:.0f} s"
+    if unreleased:
+        return judge.FAIL, f"{unreleased} of {env.hold} held connections only shut down, not closed"
     if verdict != judge.PASS:
         return verdict, f"while {env.hold} connections were held: {reason}"
     if held < env.hold:

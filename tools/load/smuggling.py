@@ -10,6 +10,7 @@ import wire
 from case import CARRIER_BODY, CARRIER_COOKIE, Case, get, head, post_head, scripted
 
 REFUSED = judge.refused(500)
+PRE_COOKIE = "__Host-cpre=" + "a" * 64
 
 
 def _case(case_id, basis, build, expect=REFUSED, **kw):
@@ -95,6 +96,8 @@ SYNTAX_CASES = [
     _case("cookie-header-twice", DUP, _get("Cookie: a=1", "Cookie: b=2")),
     _case("session-cookie-twice", DUP, _get(f"Cookie: {CARRIER_COOKIE}; {CARRIER_COOKIE}")),
     _case("origin-twice", DUP, _get("Origin: null", "Origin: null")),
+    _case("fetch-site-twice", DUP, _get("Sec-Fetch-Site: same-origin", "Sec-Fetch-Site: same-origin")),
+    _case("pre-cookie-twice", DUP, _get(f"Cookie: {PRE_COOKIE}; {PRE_COOKIE}")),
     _case("method-other", "11 §5.3, SUI-056: 405", _raw("PUT /en/ HTTP/1.1", "Host: {host}"), judge.refused(405)),
 ]
 
@@ -115,7 +118,7 @@ def _interleaved(env):
             env.budget.add_sent(len(part))
             sock.sendall(part)
         for sock, rest, expect in ((two, second[9:], judge.refused(404)), (one, first[9:], judge.accepted())):
-            verdict, reason = judge.judge(expect, wire.drive(sock, env.budget, [wire.Step(rest)], deadline))
+            verdict, reason = judge.judge(expect, env.drive(sock, [wire.Step(rest)], deadline))
             if verdict != judge.PASS:
                 return verdict, reason
     return judge.PASS, "each connection got its own response"
