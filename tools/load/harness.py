@@ -38,7 +38,7 @@ def parser():
 def run_case(case, env):
     try:
         return case.run(env)
-    except TargetUnreachable as e:
+    except (TargetRefused, TargetUnreachable) as e:  # mid-run too: keep what has failed
         return ERROR, str(e)
     except OSError as e:
         return ERROR, f"harness I/O error: {type(e).__name__}"

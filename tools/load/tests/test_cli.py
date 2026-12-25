@@ -2,6 +2,7 @@
 """Command line: exit codes 0 pass, 1 a case failed, 2 could not check."""
 import contextlib
 import io
+import os
 import unittest
 
 import context  # noqa: F401
@@ -56,6 +57,26 @@ class Cli(unittest.TestCase):
             code, out = cli("--unix", s.path, "--host", fakes.HOST, "--only", "te-tab")
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"FAIL +te-tab\b")
+
+    def test_socket_gone_mid_run_keeps_the_failures(self):
+        class Dies(fakes.Strict):
+            """Tolerates chunked, then removes its socket, as a server that died would."""
+
+            def _check(self, head):
+                if b"chunked" in head:
+                    return (200, b"GET", b"/en/", 0)
+                if b"X-A : b" in head:
+                    os.unlink(self.path)
+                return super()._check(head)
+
+        ids = ("te-tab", "name-space-colon", "value-nul")
+        with Dies(QUICK) as s:
+            code, out = cli("--unix", s.path, "--host", fakes.HOST, *(a for i in ids for a in ("--only", i)))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL +te-tab\b")
+        self.assertRegex(out, r"ERROR +value-nul\b")
+        self.assertRegex(out, r"FAIL +control-after\b")
+        self.assertIn("3 cases and control-after", out)
 
     def test_control_failure_means_nothing_was_tested(self):
         with fakes.Strict(QUICK) as s:
