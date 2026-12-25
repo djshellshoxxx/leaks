@@ -47,10 +47,15 @@ Routes: `/`, `/en/`, `/en/safety`, `/en/safety/tips`, `/en/status`, `/en/new`, `
 - `robots.txt`: SHA-256 of the whole body.
 - Pages: body length, SHA-256 of the one inline stylesheet, and a strict allow-list of markup.
   Scripts, images, frames, event handlers, inline `style`, refresh tags, off-site links,
-  comments and anything outside the grammar are reported.
+  comments and anything outside the grammar are reported. So is an element that is not closed
+  in order, anything inside `<title>`, anything but `<path>` inside `<svg>`, and a form in a form.
 - Forms, inputs, buttons and labels must have the released attributes and values for their page
   (`forms.py`). Header, main, footer and the Leave form must be there, and on `/en/login` the
-  passphrase form, field and button.
+  passphrase form, field and button, each inside exactly the elements and classes the release
+  puts around it. So is the skip link: its class is the one released class that can lay content
+  over the page, so it is accepted nowhere else and may hold text only.
+- Each kind of finding (protocol, header names, header values, sizes, page) has its own limit
+  of 16 per route, so a report can be cut short within a kind.
 
 There are no other assets to fetch: the source UI has no sub-resources (SW-19 is withdrawn).
 
@@ -76,7 +81,12 @@ There are no other assets to fetch: the source UI has no sub-resources (SW-19 is
   of wording (including a warning or honesty line replaced by other text) is not noticed.
 - Removed or moved elements other than those listed above: the protection banner, warnings,
   honesty lines, links, lists, whole sections and the `/en/new` form can vanish unnoticed
-  (padding hides the change of length). Order and nesting are not checked.
+  (padding hides the change of length). Their order and nesting are not checked.
+- Whether a page is visible. No browser is run. A required element that is where the release
+  puts it can still be pushed far off screen by added content (an oversized `<svg>` icon, many
+  line breaks), covered by very long text in the skip link, or have its text emptied or
+  replaced. These rules rest on the released stylesheet; a new positioned or hiding rule in it
+  needs a new look at them.
 - `/en/new`: which channels and modes are offered comes from the instance's configuration, so
   any well-formed channel id is accepted.
 - Anything behind a form or session: POST responses, logged-in pages, error and busy pages.
@@ -95,7 +105,8 @@ There are no other assets to fetch: the source UI has no sub-resources (SW-19 is
 | `socks5.py` | the only network path |
 | `onionhttp.py` | strict bounded HTTP/1.1 (parses hostile input) |
 | `markup.py` | strict page grammar (parses hostile input) |
-| `forms.py` | released forms and required elements per page |
+| `structure.py` | element nesting and positions (judges hostile input) |
+| `forms.py` | released forms, required elements and their positions per page |
 | `compare.py` | one response against one listed route |
 | `releaselist.py` | digest list format and validation |
 | `tree_release.py` | digest list from the Rust sources |

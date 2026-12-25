@@ -142,6 +142,97 @@ class Markup(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn(finding, "; ".join(findings(body)))
 
+    def assert_login_finding(self, page, finding):
+        self.assertIn(finding, "; ".join(findings(page.encode(), "/login")))
+
+    def test_a_required_element_a_browser_would_not_render(self):
+        page = support.page(main=support.LOGIN_FORM).decode()
+        self.assertEqual(findings(page.encode(), "/login"), [])
+        field, button = support.PASSPHRASE_INPUT, support.OPEN_BUTTON
+
+        def wrap(part, start, end):
+            self.assertIn(part, page)
+            return page.replace(part, start + part + end, 1)
+
+        cases = {
+            "unclosed title": (page.replace("<header>", "<title><header>"), "inside <title>"),
+            "title around the style": (page.replace("<style>", "<title><style>").replace(
+                "</style>", "</style></title>"), "<style> inside <title>"),
+            "svg around the field": (wrap(field, "<svg>", "</svg>"), "<input> inside <svg>"),
+            "svg around the button": (wrap(button, "<svg>", "</svg>"), "<button> inside <svg>"),
+            "closed details": (wrap(field, "<details>", "</details>"), "passphrase field is not"),
+            "hidden class": (wrap(field, '<div class="vh">', "</div>"), "passphrase field is not"),
+            "script-only class": (wrap(button, '<span class="js-warning">', "</span>"),
+                                  "open button is not"),
+            "header in a hidden div": (wrap("<header><p>b</p></header>", '<div class="tw">',
+                                            "</div>"), "header is not"),
+            "main in a hidden div": (page.replace("<main ", '<div class="vh"><main ').replace(
+                "</main>", "</main></div>"), "main is not"),
+            "footer in details": (page.replace("<footer>", "<details><footer>").replace(
+                "</footer>", "</footer></details>"), "footer is not"),
+            "hidden list item": (page.replace("<li><form", '<li class="vh"><form'),
+                                 "leave form is not"),
+            "hidden navigation": (page.replace("<nav ", '<nav class="vh" '), "leave form is not"),
+            "field outside its form": (page.replace(field, "").replace(
+                "</main>", f'<div class="field">{field}</div></main>'), "passphrase field is not"),
+            "class left open by the parser": (wrap(field, '<p><code class="vh"><ul></ul>',
+                                                   "</code></p>"), "passphrase field is not"),
+        }
+        for name, (changed, finding) in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, page)
+                self.assert_login_finding(changed, finding)
+
+    def test_the_off_screen_class_cannot_cover_the_page(self):
+        # `.skip` is positioned off screen but not clipped: wide content spills back over the page.
+        wall = '<p class="box">w</p>'
+        link = '<a class="skip" href="#main">s</a>'
+        cases = {
+            "block in a skip div": (f'<div class="skip">{wall}</div>', "<div> differs"),
+            "skip span": ('<span class="skip">w</span>', "<span> differs"),
+            "skip svg": ('<svg class="skip" viewBox="0 0 1 1"><path d="M0"/></svg>',
+                         "<svg> differs"),
+            "one class of two": ('<p class="box skip">w</p>', "<p> differs"),
+            "character reference": ('<div class="&#115;kip">w</div>', "<div> differs"),
+            "other target": ('<a class="skip" href="/en/">s</a>', "<a> differs"),
+            "second skip link": (link, "expected one skip link, found 2"),
+        }
+        for name, (main, finding) in cases.items():
+            with self.subTest(name):
+                self.assertIn(finding, "; ".join(findings(support.page(main=main))))
+        page = support.page().decode()
+        self.assertIn(link, page)
+        held = page.replace(link, f'<a class="skip" href="#main">{wall}</a>')
+        self.assertIn("<p> inside <a>", findings(held.encode()))
+        moved = page.replace(link, "").replace("<h1>", link + "<h1>")
+        self.assertIn("skip link is not where the release has it", findings(moved.encode()))
+
+    def test_every_element_is_closed_in_order(self):
+        cases = {
+            "unclosed": ("<div>", "does not close the open element"),
+            "stray end tag": ("</div>", "does not close the open element"),
+            "crossed": ("<p><span></p></span>", "does not close the open element"),
+            "end of a void element": ("</br>", "does not close the open element"),
+            "self-closed span": ("<span/>", "self-closing <span>"),
+            "self-closed title": ("<title/>", "self-closing <title>"),
+            "self-closed svg": ("<svg/>", "self-closing <svg>"),
+            "path outside svg": ("<path/>", "<path> outside <svg>"),
+            "element in svg": ("<svg><p>x</p></svg>", "<p> inside <svg>"),
+            "element in title": ("<title><p></p></title>", "<p> inside <title>"),
+            "form in a form": ('<form method="post" action="/en/leave">'
+                               '<form method="post" action="/en/leave"></form></form>',
+                               "<form> inside a form"),
+        }
+        for name, (main, finding) in cases.items():
+            with self.subTest(name):
+                self.assertIn(finding, "; ".join(findings(support.page(main=main))))
+        self.assertIn("unclosed <div>", findings(support.page(tail="<div>")))
+
+    def test_the_released_icon_and_void_elements_pass(self):
+        main = ('<p><svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 16 16">'
+                '<path d="M8 0z"/></svg>a<br>b</p><svg><path d="M0"></path></svg>')
+        self.assertEqual(findings(support.page(main=main)), [])
+
     def test_content_after_the_document(self):
         self.assertTrue(findings(support.page(tail="<p>x</p>")))
 
