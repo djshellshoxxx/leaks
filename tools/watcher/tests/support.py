@@ -212,6 +212,8 @@ class FakeTor:
             "refused": b"\x05\x05\x00\x01" + bytes(6),
             "bad-atyp": b"\x05\x00\x00\x09" + bytes(6),
             "short-reply": b"\x05\x00\x00\x01\x00",
+            "reply-version": b"\x04\x00\x00\x01" + bytes(6),
+            "reply-reserved": b"\x05\x00\x01\x01" + bytes(6),
         }
         if self.mode in replies:
             conn.sendall(replies[self.mode])

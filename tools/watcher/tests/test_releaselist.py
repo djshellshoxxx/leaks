@@ -38,10 +38,18 @@ class ReleaseList(unittest.TestCase):
             "bool size": edit(lambda r: r.update(head_bytes=True)),
             "huge body": edit(lambda r: r["routes"][0].update(body_bytes=10**12)),
             "bad language": edit(lambda r: r["routes"][0].update(language='en"/>')),
+            "listed cookie": edit(lambda r: r["routes"][0]["headers"].append(["Set-Cookie", "a=b"])),
+            "listed padding": edit(lambda r: r["routes"][0]["headers"].append(["X-Pad", "0"])),
         }
         for name, value in cases.items():
             with self.subTest(name), self.assertRaises(releaselist.BadList):
                 parse(value)
+
+    def test_a_valid_list_over_the_size_limit_is_refused(self):
+        raw = releaselist.dump(support.release())
+        releaselist.parse(raw.ljust(releaselist.MAX_BYTES))
+        with self.assertRaises(releaselist.BadList):
+            releaselist.parse(raw.ljust(releaselist.MAX_BYTES + 1))
 
     def test_hostile_bytes(self):
         duplicate = releaselist.dump(support.release()).replace(

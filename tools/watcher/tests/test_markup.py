@@ -4,6 +4,7 @@ import re
 import unittest
 
 import support
+import forms
 import markup
 
 STYLE = hashlib.sha256(support.CSS.encode()).hexdigest()
@@ -76,6 +77,13 @@ class Markup(unittest.TestCase):
                 for other in {"/", "/new", "/login"} - {screen}:
                     self.assertTrue(findings(body, other), other)
         self.assertEqual(findings(support.page(), "/new"), [], "a stale snapshot shows no form")
+
+    def test_a_control_is_released_only_where_its_screen_shows_it(self):
+        own = '<form method="post" action="/en/safety"></form>'
+        self.assertIn("<form>", "; ".join(findings(support.page(main=own), "/safety")))
+        self.assertIn("<input>", "; ".join(findings(support.page(main=support.PASSPHRASE_INPUT))))
+        extra = {"for": "f-passphrase", "form": "x"}
+        self.assertIsNone(forms.control("label", extra, "en", "/login"))
 
     def test_a_changed_form_on_new_or_login(self):
         new, login = support.NEW_FORM, support.LOGIN_FORM

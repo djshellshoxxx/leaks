@@ -65,6 +65,7 @@ class Cli(unittest.TestCase):
         longer = [[n, "65537" if n == "Content-Length" else v] for n, v in no_csp]
         plain = support.page_response(body=evil, headers=no_csp)
         cases = {  # name: (reply, proxy mode, expected finding)
+            "clean page left open": (support.page_response(), "no-close", "timed out"),
             "left open": (plain, "no-close", "unexpected element <script>"),
             "overstated length": (support.page_response(body=evil, headers=longer), None,
                                   "unexpected element <script>"),

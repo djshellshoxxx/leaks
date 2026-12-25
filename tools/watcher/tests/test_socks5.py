@@ -63,7 +63,8 @@ class Connect(unittest.TestCase):
             open_to(tor).close()
 
     def test_every_broken_proxy_step_fails(self):
-        for mode in ("bad-version", "no-auth", "auth-fail", "refused", "bad-atyp", "short-reply"):
+        for mode in ("bad-version", "no-auth", "auth-fail", "refused", "bad-atyp", "short-reply",
+                     "reply-version", "reply-reserved"):
             with self.subTest(mode), support.FakeTor(mode=mode) as tor:
                 with self.assertRaises(socks5.ProxyError):
                     open_to(tor)
