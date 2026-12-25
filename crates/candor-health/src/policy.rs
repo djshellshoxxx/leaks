@@ -26,6 +26,8 @@ pub enum Action {
     /// Close intake for each channel whose keys the finding touches (F5). A
     /// result names no channel: the sink closes all it cannot rule out.
     CloseChannelIntake,
+    /// Audit checkpoints wait until the time is right again (F10, FAIL-009).
+    PauseAuditCheckpoints,
     /// Power the intake host off (PHYS-007).
     PowerOff,
 }
@@ -66,7 +68,10 @@ fn actions(check: CheckId, host: HostRole, o: Outcome) -> &'static [Action] {
         (HostRole::Intake, C::Intrusion) if o.code() == Code::Alarm => &[A::PowerOff],
         (HostRole::Core, C::CryptoSelftest) => &[A::StopCryptoService],
         (HostRole::Core, C::SecurityFloor) => &[A::RefuseTrustPathStart],
+        // F5. F5b to F5d let intake continue for `keys.availability`, but its
+        // result cannot tell the rows apart: the strictest one is taken.
         (HostRole::Core, C::EpochRunway | C::KeyAvailability) => &[A::CloseChannelIntake],
+        (HostRole::Core, C::ClockOffset) => &[A::PauseAuditCheckpoints],
         _ => &[],
     }
 }

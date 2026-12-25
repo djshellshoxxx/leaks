@@ -49,8 +49,9 @@ pub enum PushError {
     /// It may arrive later: no connection, or the collector is busy
     /// ([`crate::Reject::RateLimited`], [`crate::Reject::Capacity`]).
     Unreachable,
-    /// The collector refuses this content (any other [`crate::Reject`]), so
-    /// sending it again cannot succeed.
+    /// The collector refuses this request (any other [`crate::Reject`]). The
+    /// cause may be the content, or one that is fixed later: a misissued
+    /// certificate role, or agent and collector versions that differ.
     Rejected,
 }
 
@@ -61,7 +62,8 @@ pub trait Transport {
     ///
     /// # Errors
     /// [`PushError`]; unreachable keeps the records, rejected narrows the batch
-    /// until the refused record is found and discarded.
+    /// to the refused record, which is discarded if it passed and otherwise
+    /// goes to the back of the queue.
     fn push(&mut self, body: &[u8]) -> Result<(), PushError>;
     /// Send the band of an ended day. The specs fix no wire form for it.
     ///
@@ -91,7 +93,7 @@ pub struct TickReport {
     /// A push failed.
     pub push_failed: bool,
     /// Unsent records discarded: the queue was full, or the collector refused
-    /// the record.
+    /// a passing result.
     pub dropped: u64,
 }
 
@@ -244,8 +246,13 @@ impl<C: Clock, J: Jitter> Agent<C, J> {
                     // A refused record at the head would block all after it.
                     if e == PushError::Rejected {
                         if n == 1 {
-                            self.queue.pop_front();
-                            *dropped = dropped.saturating_add(1);
+                            // A finding is never given up for a refusal.
+                            match self.queue.pop_front() {
+                                Some(r) if r.outcome().status() != Status::Ok => {
+                                    self.queue.push_back(r);
+                                }
+                                _ => *dropped = dropped.saturating_add(1),
+                            }
                         } else {
                             self.batch = n / 2;
                         }

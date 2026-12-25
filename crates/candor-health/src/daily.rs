@@ -3,7 +3,7 @@
 //! relay backlog) leaves a host as one value per UTC day, after the day ended
 //! (BE-073, ADR-038(5), ADR-046(5)). Labels are those of 20 §13.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 use candor_log::codes::HealthStatus;
@@ -25,8 +25,8 @@ pub struct DailyBand {
 #[derive(Default)]
 pub struct DailyAggregator {
     open: Option<(DayStamp, Option<HealthStatus>)>,
-    /// The newest day released so far.
-    released: Option<DayStamp>,
+    /// Days that have had their band.
+    released: BTreeSet<DayStamp>,
     ended: VecDeque<DailyBand>,
 }
 
@@ -37,32 +37,29 @@ impl DailyAggregator {
         Self::default()
     }
 
-    /// Close the open day if `now` is past it. A released day is never
-    /// reopened. A clock jumping forward releases the open day early.
+    /// Release the open day only when the clock moves on to the very next one.
+    /// Any other move is a clock step, or a stall: nothing is released and the
+    /// open value moves to the new day. No day is released twice. One day back
+    /// is a small step over midnight and changes nothing.
     pub fn tick(&mut self, now: UtcMillis) {
         let today = now.day();
-        match self.open {
-            None => self.open = Some((today, None)),
-            Some((day, worst)) if today > day => {
-                // A day nobody observed is unknown, which is not healthy.
-                let band = worst.unwrap_or(HealthStatus::Degraded);
-                if self.ended.len() >= MAX_PENDING {
-                    self.ended.pop_front();
-                }
-                self.ended.push_back(DailyBand { day, band });
-                self.released = Some(day);
-                self.open = Some((today, None));
+        let Some((day, worst)) = self.open else {
+            self.open = Some((today, None));
+            return;
+        };
+        if today == day || today.days().saturating_add(1) == day.days() {
+            return;
+        }
+        if today.days() == day.days().saturating_add(1) && self.released.insert(day) {
+            // A day nobody observed is unknown, which is not healthy.
+            let band = worst.unwrap_or(HealthStatus::Degraded);
+            if self.ended.len() >= MAX_PENDING {
+                self.ended.pop_front();
             }
-            // The open day is further ahead than a clock step over midnight
-            // explains: the clock had jumped and was corrected. Waiting for real
-            // time to catch up would silence every day until then.
-            Some((day, worst))
-                if day.days() > today.days().saturating_add(1)
-                    && self.released.is_none_or(|r| today > r) =>
-            {
-                self.open = Some((today, worst));
-            }
-            Some(_) => {}
+            self.ended.push_back(DailyBand { day, band });
+            self.open = Some((today, None));
+        } else {
+            self.open = Some((today, worst));
         }
     }
 

@@ -80,6 +80,8 @@ struct Net {
     /// Refuse, for good, a batch with a record of this check.
     rejects: Option<CheckId>,
     rejects_bands: bool,
+    /// Refuse every batch, as for a misissued certificate role.
+    rejects_all: bool,
 }
 impl Transport for Net {
     fn push(&mut self, body: &[u8]) -> Result<(), PushError> {
@@ -87,6 +89,9 @@ impl Transport for Net {
             return Err(PushError::Unreachable);
         }
         let records = decode_batch(body).map_err(|_| PushError::Rejected)?;
+        if self.rejects_all {
+            return Err(PushError::Rejected);
+        }
         if records.iter().any(|r| Some(r.check()) == self.rejects) {
             return Err(PushError::Rejected);
         }
@@ -366,6 +371,54 @@ fn a_record_the_collector_refuses_does_not_block_the_others() {
     let mut want: Vec<CheckId> = r.out.borrow().keys().copied().collect();
     want.retain(|c| !matches!(c, CheckId::NetEgress | CheckId::QueueCapacity));
     assert_eq!(sent, want);
+}
+
+#[test]
+fn a_refused_failure_is_kept_until_it_can_be_delivered() {
+    let mut r = rig(HostRole::Intake);
+    r.net.rejects_all = true;
+    r.set(
+        CheckId::NetEgress,
+        Outcome::new(Status::Fail, Code::EgressViolation, None),
+    );
+    let mut dropped = r.tick().dropped;
+    r.set(CheckId::NetEgress, Outcome::OK);
+    // Long enough to narrow to one record and try every one of them.
+    for _ in 0..100 {
+        dropped += r.tick().dropped;
+    }
+    // Only passing results are given up.
+    assert_eq!(dropped, r.out.borrow().len() as u64 - 2);
+    r.net.rejects_all = false;
+    for _ in 0..3 {
+        r.tick();
+    }
+    assert_eq!(r.status(CheckId::NetEgress), Some(Status::Fail));
+}
+
+#[test]
+fn a_refused_failure_does_not_block_the_others_and_is_not_discarded() {
+    let mut r = rig(HostRole::Intake);
+    r.net.rejects = Some(CheckId::NetEgress);
+    r.set(
+        CheckId::NetEgress,
+        Outcome::new(Status::Fail, Code::EgressViolation, None),
+    );
+    let mut dropped = 0;
+    for _ in 0..30 {
+        dropped += r.tick().dropped;
+    }
+    assert_eq!(dropped, 0);
+    let mut sent: Vec<CheckId> = r.net.sent.iter().map(HealthRecord::check).collect();
+    sent.sort();
+    let mut want: Vec<CheckId> = r.out.borrow().keys().copied().collect();
+    want.retain(|c| !matches!(c, CheckId::NetEgress | CheckId::QueueCapacity));
+    assert_eq!(sent, want);
+    r.net.rejects = None;
+    for _ in 0..3 {
+        r.tick();
+    }
+    assert_eq!(r.status(CheckId::NetEgress), Some(Status::Fail));
 }
 
 #[test]

@@ -53,9 +53,12 @@ it cannot rule out.
   is not approved), the tor probe client, the service control behind
   `ActionSink`, alert delivery. The collector sends each distinct alert once per
   request; deduplication across requests is not done.
-- Holding a daily band back across a clock jump: a wall clock that jumps forward
-  releases the open day's band before the day ended (BE-073). The agent has no
-  monotonic or independent time source to tell this from a real day change.
+- Telling every clock jump from a day change (BE-073). The agent has no
+  monotonic or independent time source. A band is released only when the clock
+  moves to the very next day, so a jump of exactly one day, or a wrong clock that
+  crosses one of its own midnights, releases a band before the real day ended.
+  Nothing reports a day that got no band: after a jump, or a stall of two days or
+  more, the open value moves to the new day.
 - Persistence: collector results, latches, unsent records and the open day are
   in memory. After a restart a latch is gone, and an action applied earlier is
   not released or re-applied unless a check asks for it again.
@@ -72,8 +75,17 @@ it cannot rule out.
   stricter than 34: F7 keeps partial service (smaller size limits) from 80 % to
   95 % used and F6 refuses from 95 %. The closed bands cannot express 95 %, and
   the size limits of F7 are not built. Sources filling the spool can reach it.
-- `keys.availability` FAIL (34 F5): the intake seals nothing (an unsealable
-  Intake Routing Key affects every channel); the core closes channel intake.
+- `keys.availability` FAIL: the intake refuses new envelopes and the core closes
+  channel intake, as 34 F5 says. The specs conflict here. F5b (Intake Routing Key
+  unsealable), F5c (HSM unavailable) and F5d (Erasure Key Vault unavailable) use
+  the same check and say intake continues. The result is only OK or FAIL
+  `CHECK_FAILED` (32 §5.2), so the rows cannot be told apart and the strictest is
+  taken: each of those faults stops new envelopes, and so does DR vault replica
+  lag over 15 min, which 32 §5.2 counts in this check. Ending this needs the
+  specs to split the check or give it a code per row.
+- A `clock.offset` FAIL on the core pauses audit checkpoints (34 F10, FAIL-009).
+  The independent floor runs on the intake only, so a backwards clock step on the
+  core is not detected, and an intake floor finding pauses nothing on the core.
 - `tor.daemon` FAIL on the intake stops the source web ("intake shows
   unreachable", 32 §5.2), although 34 F1 says C-06 keeps running: if only the
   control socket fails, the onion may still be up.
@@ -81,8 +93,11 @@ it cannot rule out.
   Channel Owner (32 §6). The "WARN to signers" of the Operator Statement has no
   route of its own.
 - A batch the collector rejects is halved on later ticks until the refused
-  record is alone, then that record is discarded and counted in `dropped`. A
-  rejected daily band is discarded.
+  record is alone. A passing result is then discarded and counted in `dropped`.
+  A WARN or FAIL is kept and tried again, because the cause may be fixed later
+  (certificate role, version skew); only a full queue drops it. It can arrive
+  after a newer result of its check, which the collector then replaces with the
+  older one until the next run. A rejected daily band is discarded.
 - Daily band labels are OK / DEGRADED / DOWN (20 §13, canonical per
   DECISIONS), not those of 24 §TEL or 16 §15.
 - A config-checker exit of 20 or more stops the source web at once (34 F13), not
