@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Checks the HTML of a watched static source-UI page. Trust Path: parses hostile input.
 
-This is not an HTML parser. It accepts only a strict subset that source-ui emits, so that a
-browser cannot read the page differently: every `<` starts the doctype, the one padding
-comment or an allow-listed tag with double-quoted attributes; no `<` or `>` in a value.
-Anything else is a finding. Text content and translations are not compared.
-Forms and their controls are judged per screen by `forms`.
+This is not an HTML parser. It accepts only a strict subset that source-ui emits: every `<`
+starts the doctype, the one padding comment or an allow-listed tag with double-quoted
+attributes; no `<` or `>` in a value; `structure` wants every element closed in order.
+Anything else is a finding. Text content and translations are not compared. Forms, their
+controls and their positions are judged per screen by `forms`. No browser is run: whether an
+element is visible on screen is not measured.
 """
 import collections
 import hashlib
@@ -15,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import forms  # noqa: E402
+import structure  # noqa: E402
 
 MAX_FINDINGS = 16
 
@@ -47,6 +49,9 @@ PAD_RE = re.compile(r"<!-- *--></body>")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Same-origin path or fragment only: no scheme, `//`, backslash, space or character reference.
 HREF_RE = re.compile(r"/(?!/)[A-Za-z0-9/_.-]*(?:#[A-Za-z0-9_-]+)?|#[A-Za-z0-9_-]+")
+# `.skip` is the one released class that takes an element out of the flow without clipping it,
+# so that it could cover the page: it is released on the skip link alone.
+SKIP_LINK = {"class": "skip", "href": "#main"}
 META = ({"charset": "utf-8"},
         {"name": "viewport", "content": "width=device-width, initial-scale=1"},
         {"name": "referrer", "content": "no-referrer"})
@@ -54,6 +59,8 @@ META = ({"charset": "utf-8"},
 
 def _values_ok(tag, attrs):
     """The other elements that load or navigate have their exact released form."""
+    if "&" in attrs.get("class", ""):  # a browser would decode it to another class name
+        return False
     if tag == "meta":
         return attrs in META
     if tag == "link":
@@ -83,7 +90,8 @@ def check_page(body, style_sha256, language, screen):
     if not text.rstrip("\r\n").endswith("</html>"):
         add("content after the end of the document")
     styles = pads = 0
-    seen = collections.Counter()  # landmarks and released controls
+    seen = collections.defaultdict(list)  # landmark or released control -> its positions
+    stack = structure.Stack()
     at = len(doctype) if text.startswith(doctype) else 0
     while (at := text.find("<", at)) >= 0 and len(findings) < MAX_FINDINGS:
         if pad := PAD_RE.match(text, at):
@@ -103,6 +111,8 @@ def check_page(body, style_sha256, language, screen):
         if closing:
             if raw_attrs or match[4]:
                 add(f"malformed end tag </{tag}>")
+            if problem := stack.end(tag):
+                add(problem)
             continue
         attrs = {}
         for name, _, value in ATTR_RE.findall(raw_attrs):
@@ -112,11 +122,20 @@ def check_page(body, style_sha256, language, screen):
         if tag in forms.TAGS:
             name = forms.control(tag, attrs, language, screen)
             ok = name is not None
+        elif "skip" in attrs.get("class", "").split():
+            name, ok = "skip link", tag == "a" and attrs == SKIP_LINK
         else:
             name, ok = tag, _values_ok(tag, attrs)
-        seen[name] += 1
+        seen[name].append(stack.position)
         if not ok:
             add(f"<{tag}> differs from the released form")
+        css_class = attrs.get("class")
+        if tag == "form" and name:
+            label = name
+        else:
+            label = f"{tag}.{css_class}" if css_class else tag
+        if problem := stack.start(tag, label, bool(match[4])):
+            add(problem)
         if tag == "style":
             styles += 1
             end = text.find("</style>", at)
@@ -131,7 +150,12 @@ def check_page(body, style_sha256, language, screen):
             add(f"expected one inline stylesheet, found {styles}")
         if pads != 1:
             add(f"expected one padding comment, found {pads}")
-        for name, count in forms.required(screen).items():
-            if seen[name] != count:
-                add(f"expected {'one' if count == 1 else count} {name}, found {seen[name]}")
+        if tag := stack.unclosed():
+            add(f"unclosed <{tag}>")
+        for name, places in forms.required(screen).items():
+            count, found = len(places), seen.get(name, [])
+            if len(found) != count:
+                add(f"expected {'one' if count == 1 else count} {name}, found {len(found)}")
+            elif sorted(found) != sorted(places):
+                add(f"{name} is not where the release has it")
     return findings

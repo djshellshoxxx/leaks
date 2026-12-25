@@ -2,8 +2,8 @@
 """The released controls of each watched screen. Pure. Trust Path: judges hostile input.
 
 `screen` is the route path below the language prefix. A form, input, button or label must have
-exactly a released set of attributes and values for its screen. `required` counts the landmarks
-and controls a screen always shows; order and nesting are not checked.
+exactly a released set of attributes and values for its screen. `required` says where the
+landmarks and controls a screen always shows must be; order within an element is not checked.
 """
 import re
 
@@ -91,10 +91,18 @@ def control(tag, attrs, language, screen):
 
 
 def required(screen):
-    """How often this screen shows each landmark or control it cannot be without."""
-    counts = {"header": 1, "main": 1, "footer": 1, "leave form": 1}
+    """Where each landmark or control this screen cannot be without sits, once per occurrence.
+
+    A position names the elements around it, outermost first: a released form by its name, a
+    class after a dot. An exact match, so that no wrapper can be put there to hide it.
+    """
+    body, main = "html > body", "html > body > main"
+    places = {"skip link": [body], "header": [body], "main": [body], "footer": [body],
+              "leave form": [f"{body} > footer > nav > ul > li"]}
     if screen == "/safety":
-        counts["leave form"] = 2  # the footer's and the one next to "continue"
+        places["leave form"].append(f"{main} > div.actions")  # the one next to "continue"
     if screen == "/login":
-        counts |= {"login form": 1, "passphrase field": 1, "open button": 1}
-    return counts
+        places |= {"login form": [main],
+                   "passphrase field": [f"{main} > login form > div.field"],
+                   "open button": [f"{main} > login form > div.actions"]}
+    return places

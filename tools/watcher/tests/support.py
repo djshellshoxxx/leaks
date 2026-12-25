@@ -50,7 +50,7 @@ def release():
     }
 
 
-# The released forms of /en/new and /en/login, as candor-source-ui renders them on GET.
+# The released forms of /en/new and /en/login, inside the elements candor-source-ui puts them in.
 _TOKEN_INPUT = f'<input type="hidden" name="csrf" value="{"c" * 64}">'
 NEW_FORM = (
     f'<form method="post" action="/en/new">{_TOKEN_INPUT}<fieldset><legend>q</legend>'
@@ -73,13 +73,15 @@ PASSPHRASE_INPUT = (
 OPEN_BUTTON = ('<button type="submit" name="action" value="login" class="btn-primary">Open'
                '</button>')
 LOGIN_FORM = (
-    f'<form method="post" action="/en/login">{_TOKEN_INPUT}<label for="f-passphrase">p</label>'
-    f'<p class="hint" id="h-passphrase">w</p>{PASSPHRASE_INPUT}{OPEN_BUTTON}'
-    '<button type="submit" name="layout" value="ten">Ten</button></form>')
+    f'<form method="post" action="/en/login">{_TOKEN_INPUT}<div class="field">'
+    '<label for="f-passphrase">p</label>'
+    f'<p class="hint" id="h-passphrase">w</p>{PASSPHRASE_INPUT}</div>'
+    f'<div class="actions">{OPEN_BUTTON}'
+    '<button type="submit" name="layout" value="ten">Ten</button></div></form>')
 
 
-SAFETY_LEAVE = (f'<form method="post" action="/en/leave">{_TOKEN_INPUT}'
-                '<button type="submit">Leave</button></form>')
+SAFETY_LEAVE = (f'<div class="actions"><form method="post" action="/en/leave">{_TOKEN_INPUT}'
+                '<button type="submit">Leave</button></form></div>')
 
 
 def page(css=CSS, head_extra="", main="<h1>Hello</h1>", tail=""):
@@ -89,9 +91,9 @@ def page(css=CSS, head_extra="", main="<h1>Hello</h1>", tail=""):
         f"<title>t</title>\n<style>{css}</style>\n{head_extra}</head>\n<body>\n"
         f'<a class="skip" href="#main">s</a>\n<header><p>b</p></header>\n'
         f'<main id="main" tabindex="-1">{main}</main>\n'
-        '<footer><form method="post" action="/en/leave">'
+        '<footer><nav aria-label="f"><ul><li><form method="post" action="/en/leave">'
         f'<input type="hidden" name="csrf" value="{"c" * 64}">'
-        '<button type="submit">Leave</button></form></footer>\n'
+        '<button type="submit">Leave</button></form></li></ul></nav></footer>\n'
     )
     end = f"</body>\n</html>{tail}"
     fill = 65536 - len((html + "<!---->" + end).encode())

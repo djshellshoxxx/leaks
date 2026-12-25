@@ -55,6 +55,21 @@ class Cli(unittest.TestCase):
         self.assertEqual((code, report["result"]), (1, "mismatch"))
         self.assertEqual([r["result"] for r in report["routes"]], ["mismatch", "match"])
 
+    def test_a_page_blanked_by_an_open_title_is_a_mismatch(self):
+        body = support.page().replace(b"<header>", b"<title><header>")
+        body = body.replace(b" " * 7 + b"--></body>", b"--></body>")  # keep the length
+
+        def blanked(path):
+            if path == "/robots.txt":
+                return support.robots_response()
+            return support.page_response(body=body)
+
+        with support.FakeTor(site=blanked) as tor:
+            code, out = self.check(tor)
+        report = json.loads(out)
+        self.assertEqual((code, report["result"]), (1, "mismatch"))
+        self.assertIn("inside <title>", " ".join(report["routes"][0]["findings"]))
+
     def test_protocol_violation_is_a_mismatch(self):
         with support.FakeTor(site=lambda p: b"HTTP/1.1 200 OK\r\n\r\n") as tor:
             self.assertEqual(self.check(tor)[0], 1)
