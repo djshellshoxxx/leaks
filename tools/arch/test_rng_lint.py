@@ -170,9 +170,21 @@ class RngLint(unittest.TestCase):
                      "pub struct S<'a>(&'a ::rand::rngs::OsRng);\n"]:
             self.assertEqual(self.codes(item), ["RN002"], item)
         # After a name or a generic-closing `>` the path goes on, so it is not the rand crate.
-        for body in ["self ::rand ::fill(b);", "Foo::<u8> ::rand::f();", "<T as Tr> ::rand::f();",
-                     "crate\n ::rand::fill(b);"]:
+        for body in ["self ::rand ::fill(b);", "crate\n ::rand::fill(b);"]:
             self.assertEqual(self.codes(f"mod rand;\nfn g() {{\n{body}\n}}\n"), [], body)
+
+    def test_leading_path_after_a_generic_list(self):
+        # `>` also closes the generic list of an `impl`, so it never shows that a path goes on.
+        for item in ["impl<T> ::rand::distr::Distribution<T> for S {}", "impl<'a> ::rand::RngCore for S<'a> {}",
+                     "unsafe impl<const N: usize> ::rand::Fill for S<N> {}", "impl<T>::rand::Fill for S<T> {}",
+                     "impl<T>rand::Fill for S<T> {}", "impl<T>\n::rand::Fill for S<T> {}"]:
+            self.assertEqual(self.codes(item + "\n"), ["RN002"], item)
+
+    def test_manifest_target_under_src_keeps_its_child_modules(self):
+        manifest = '[package]\nname = "x"\n[[bin]]\nname = "e"\npath = "src/tool/entry.rs"\n'
+        files = {"crates/x/Cargo.toml": manifest, "crates/x/src/tool/entry.rs": "mod h;\nfn main() {}\n",
+                 "crates/x/src/tool/h.rs": "pub fn g() { thread_rng(); }\n"}
+        self.assertEqual(self.codes("#[cfg(test)]\nmod tool;\n", files=files), ["RN002"])
 
     def test_c_library_randomness(self):
         for call in ["RAND_bytes(p, n)", "ffi::RAND_priv_bytes(p, n)", "RAND_pseudo_bytes(p, n)",

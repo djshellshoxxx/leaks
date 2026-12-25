@@ -50,26 +50,38 @@ _TESTING = re.compile(
     r"(?i)\b(?:tests?|tested|testing|testable|coverage|covers?|covered|covering|exercis\w*|checked|verif(?:ied|ies|ying|ication)|(?:to|can|could|not|never)\s+verify"
     r"|asserts|asserted|asserting|assertions?|reproduc\w+|validated|demonstrated|proven)\b")
 # A status, given to a finding ("<id>: deferred") or to its regression ("regression: none"),
-# needs no word about testing. What follows the status word tells it from a description
-# ("deferred deletions are retried", "not written to disk").
+# needs no word about testing. A status word followed by another word, or joined to one,
+# describes behaviour ("deferred deletions", "skipped-entry"); before anything else, or at
+# the end of the line, it is a status.
 _NOT_DONE = (r"(?:(?:never|not)(?:[ _]+yet)?(?:[ _]+been)?[ _]+"
              r"(?:done|run|written|added|started|verified|checked|tested|covered|implemented|exercised|automated)"
              r"|not[ _]+yet)")
 _IDLE = (r"(?:none|n/a|tbd|unverified|unchecked|waived|absent|missing|pending|deferred|skipped|planned"
          r"|omitted|outstanding|needed)")
-_ENDS = r"$|[).,;:|(\[\u2013\u2014]|-{1,2}\s|(?:yet|here|so\s+far|for\s+now)\b"
-_GIVEN = (r"[`*]*(?:\s*(?:[:=|(\u2013\u2014]|-{1,2}(?=\s))|\s+(?:is|are|was|were|remains?|stays?|has|have)\b)?"
-          r"[\s`*]*(?:(?:is|still|currently)\s+)*"
-          rf"(?:{_IDLE}[`*]*(?=\s*(?:{_ENDS}|(?:to|until)\b))|{_NOT_DONE}[`*]*(?=\s*(?:{_ENDS})))")
+_NO_WORD = r"(?![`*]*(?:\s+|-)?\w)"
+
+
+def _ends(*words):
+    """Lookahead: no further word follows, or one of `words` does."""
+    return rf"(?:{_NO_WORD}|(?=[`*]*\s+(?:{'|'.join(words)})\b))"
+
+
+_LATER = ("yet", "here", r"so\s+far", r"for\s+now")
+# Between the id and its status: any punctuation and these linking words.
+_GIVEN = (r"(?:[\W_]|\b(?:is|are|was|were|be|been|remains?|stays?|has|have|still|currently|now|status)\b)*"
+          rf"(?:{_IDLE}{_ends(*_LATER, 'to', 'until')}|{_NOT_DONE}{_ends(*_LATER)})")
+# "(High)", "[core]": a note that may stand between the id and its status.
+_ASIDE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 _ONE_ID = r"[A-Z]{3,4}-\d{2}(?:/\d{2})*"
 _STATUS = re.compile(
     rf"(?i)(?<![A-Za-z0-9_]){_ONE_ID}"
     rf"(?:[`*]*(?:\s*(?:,|&|\+)|\s+and\b)(?:\s*and\b)?\s*[`*]*(?:AUD-(?:[A-Z0-9]+-)*)?{_ONE_ID})*{_GIVEN}")
 _REGRESSION = re.compile(rf"(?i)\bregression(?:\s+tests?)?(?:\s+for\s+\S+)?{_GIVEN}")
-# Audit lines only: a cited name said to be gone ("`x` was deleted").
+# Audit lines only: a cited name said to be gone ("`x` was deleted"). Matches from the start of
+# the clause, so that only what follows the last such statement can still cite a test.
 _GONE = re.compile(
-    r"(?i)`[^`]+`\s*(?:\([^)]*\)\s*)?(?:(?:is|was|are|were|has|have|been|got|still)\s+)*"
-    rf"(?:{_NOT_DONE}|missing|deleted|removed|skipped|disabled|ignored|commented\s+out)(?=\s*(?:{_ENDS}))")
+    r"(?i)^.*`[^`]+`\s*(?:\([^)]*\)\s*)?(?:(?:is|was|are|were|has|have|been|got|still)\s+)*"
+    rf"(?:{_NOT_DONE}|missing|deleted|removed|skipped|disabled|ignored|commented\s+out){_ends(*_LATER)}")
 # Identifiers are names, not prose: backticked words and snake_case.
 _CODE = re.compile(r"`[^`]*`|\b[a-z0-9]*_[a-z0-9_]*\b")
 _JOINED = re.compile(r"(?<=[A-Za-z])[-_](?=[A-Za-z])")
@@ -99,7 +111,8 @@ def _plain(line):
 
 
 def _denies(line):
-    return bool(_NO_TEST.search(line) or _DENIAL.search(line) or _STATUS.search(line) or _REGRESSION.search(line)
+    return bool(_NO_TEST.search(line) or _DENIAL.search(line)
+                or any(p.search(t) for t in {line, _ASIDE.sub(" ", line)} for p in (_STATUS, _REGRESSION))
                 or NOT_COVERED_RE.search(line) and (_OUTRIGHT.search(line) or _ABOUT_TESTS.search(line)))
 
 
@@ -114,10 +127,11 @@ def affirmed(line):
     """An audit line without the clauses that deny a test, or that only point on from one."""
     kept, denied = [], False
     for c in _CLAUSE.split(_plain(line)):
-        denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or _GONE.search(c)
-                      or denied and _POINTER.match(c))
+        denied = bool(says_not_covered(c) or _NOT_COVERING.search(c) or denied and _POINTER.match(c))
+        rest, gone = _GONE.subn("", c)
         if not denied:
-            kept.append(c)
+            kept.append(rest)
+        denied = denied or bool(gone)
     return "; ".join(kept)
 
 
