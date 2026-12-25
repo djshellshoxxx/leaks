@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """ST-101 slow-request driver. Each case waits for a documented server deadline
-(07 §11) and fails if the connection outlives it by more than the margin."""
+(07 §11) and fails if the connection outlives it by more than the margin. A close
+well before the deadline is INCONCLUSIVE: the deadline was not seen at work.
+`slow-read` is the exception, as the server closes after its one response."""
 import select
 import time
 
@@ -19,10 +21,20 @@ def _drip(data, interval, deadline):
     return [wire.Step(data[i:i + 1], interval) for i in range(count)]
 
 
+def _earliest(limit, margin):
+    """The earliest close, in seconds, still taken as the deadline `limit` at work."""
+    return max(limit - margin, limit / 2)
+
+
 def _slow(case_id, basis, build, limit):
     def run(env):
-        deadline = limit(env.limits) + env.limits.margin
-        return judge.judge(CUT_OFF, env.exchange(build(env, deadline), deadline))
+        seconds = limit(env.limits)
+        deadline = seconds + env.limits.margin
+        result = env.exchange(build(env, deadline), deadline)
+        verdict, reason = judge.judge(CUT_OFF, result)
+        if verdict == judge.PASS and result.elapsed < _earliest(seconds, env.limits.margin):
+            return judge.INCONCLUSIVE, f"{reason}: before the {seconds:g} s deadline, which was not exercised"
+        return verdict, reason
 
     return Case(case_id, "ST-101", basis, run, slow=True)
 
@@ -42,22 +54,28 @@ def _body_trickle(env, deadline):
 
 
 def _wait_hangups(env, socks, seconds):
-    """Wait, reading nothing, for the server to close each socket; the number still open."""
+    """Wait up to `seconds`, reading nothing, for the server to close each socket. Gives
+    the time each close was seen; a socket that is not in the result is still open."""
     if env.budget.remaining() < seconds:
         clipped, seconds = True, env.budget.remaining()
     else:
         clipped = False
+    seen = {}
     with select.epoll() as poller:
-        for sock in socks:
-            poller.register(sock.fileno(), select.EPOLLRDHUP | select.EPOLLHUP)
-        open_count, end = len(socks), time.monotonic() + seconds
-        while open_count and (left := end - time.monotonic()) > 0:
-            for fd, _ in poller.poll(left):
+        waiting = {sock.fileno(): sock for sock in socks}
+        for fd in waiting:
+            poller.register(fd, select.EPOLLRDHUP | select.EPOLLHUP)
+        end = time.monotonic() + seconds
+        while waiting:  # polls at least once, also with no time left
+            left = max(0, end - time.monotonic())
+            for fd, _ in poller.poll(left, len(socks)):
                 poller.unregister(fd)
-                open_count -= 1
-    if open_count and clipped:
+                seen[waiting.pop(fd)] = time.monotonic()
+            if not left:
+                break
+    if waiting and clipped:
         raise BudgetExceeded("run time bound reached")
-    return open_count
+    return seen
 
 
 def _send(env, sock, data):
@@ -74,7 +92,7 @@ def _slow_read(env):
     deadline = env.limits.write_timeout + env.limits.margin
     with env.connect() as sock:
         _send(env, sock, env.proxy() + get(env))
-        if _wait_hangups(env, [sock], deadline):
+        if sock not in _wait_hangups(env, [sock], deadline):
             return judge.FAIL, f"not closed after {deadline:.0f} s with nothing read"
         return judge.judge(judge.accepted(), wire.drive(sock, env.budget, [], env.limits.response))
 
@@ -82,22 +100,33 @@ def _slow_read(env):
 def _hold(env):
     """`env.hold` unfinished heads at once: others are still served, and all are cut off."""
     deadline = env.limits.header_timeout + env.limits.margin
-    socks = []
+    opened = {}
     try:
         for _ in range(env.hold):
-            socks.append(env.connect())
-            _send(env, socks[-1], env.proxy() + PARTIAL_HEAD)
+            since = time.monotonic()
+            sock = env.connect()
+            opened[sock] = since
+            _send(env, sock, env.proxy() + PARTIAL_HEAD)
         start = time.monotonic()
         control = env.exchange([wire.Step(env.proxy() + get(env))], env.limits.response)
         verdict, reason = judge.judge(judge.accepted(), control)
-        still_open = _wait_hangups(env, socks, max(0, start + deadline - time.monotonic()))
+        gone = _wait_hangups(env, list(opened), 0)
+        held = env.hold - len(gone)
+        rest = [sock for sock in opened if sock not in gone]
+        gone |= _wait_hangups(env, rest, max(0, start + deadline - time.monotonic()))
+        first = min((at - opened[sock] for sock, at in gone.items()), default=deadline)
     finally:
-        for sock in socks:
+        for sock in opened:
             sock.close()
+    still_open = env.hold - len(gone)
     if still_open:
         return judge.FAIL, f"{still_open} of {env.hold} held connections not closed after {deadline:.0f} s"
     if verdict != judge.PASS:
         return verdict, f"while {env.hold} connections were held: {reason}"
+    if held < env.hold:
+        return judge.INCONCLUSIVE, f"only {held} of {env.hold} connections were still held when another was served"
+    if first < _earliest(env.limits.header_timeout, env.limits.margin):
+        return judge.INCONCLUSIVE, f"a held connection was closed after {first:.1f} s, before the header deadline"
     return judge.PASS, f"served while {env.hold} connections were held; all closed"
 
 

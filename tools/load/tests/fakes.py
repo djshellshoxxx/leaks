@@ -4,9 +4,12 @@
 `Strict` does what the harness expects of the intake web server. It is a small
 independent stand-in, not a model of crates/candor-intake-web: passing against it
 shows that a case can pass, nothing about Candor. `Lax` accepts anything, serves
-pipelined requests, keeps connections open and has no limits. `Deny` refuses
-everything.
+pipelined requests, keeps connections open and has no limits. The others are
+each wrong in one way: `IgnoresEncoding` and `Inflates` tolerate Content-Encoding,
+`LaxClosing` accepts anything and then closes, `Drops` waits for no slow client.
+`Deny` refuses everything.
 """
+import gzip
 import os
 import re
 import shutil
@@ -14,6 +17,7 @@ import socket
 import tempfile
 import threading
 import time
+import zlib
 
 import context  # noqa: F401
 
@@ -101,6 +105,8 @@ class Base:
 
 
 class Strict(Base):
+    refused_fields = REFUSED_FIELDS
+
     def __init__(self, limits, family="unix", capacity=10_000):
         self.limits = limits
         self.capacity = capacity
@@ -135,16 +141,28 @@ class Strict(Base):
             status = 500
         if status == 200 and length:
             start = time.monotonic()
-            got = len(leftover)
-            while got < length:
+            body = leftover
+            while len(body) < length:
                 more = self._recv(conn, min(time.monotonic() + lim.body_idle, start + lim.form_total))
                 if not more:
                     status = 500
                     break
-                got += len(more)
+                body += more
+            if status == 200 and not self._form_ok(head, body[:length]):
+                status = 500
         if status == 200 and target != b"/en/" and target != b"/en/leave":
             status = 404
         self._finish(conn, response(status))
+
+    def decode(self, head, body):
+        return body
+
+    def _form_ok(self, head, body):
+        try:
+            body = self.decode(head, body)
+        except (OSError, EOFError, zlib.error):
+            return False
+        return len(body) <= self.limits.form_body_max and bool(re.fullmatch(rb"[A-Za-z0-9%+=&._*-]*", body))
 
     def _check(self, head):
         bad = (500, b"", b"", 0)
@@ -167,7 +185,7 @@ class Strict(Base):
             if not colon or not TOKEN_RE.fullmatch(name) or re.search(rb"[\x00-\x08\x0a-\x1f\x7f]", value):
                 return bad
             name, value = name.lower(), value.strip(b" \t")
-            if name in REFUSED_FIELDS or (name in UNIQUE and name in seen):
+            if name in self.refused_fields or (name in UNIQUE and name in seen):
                 return bad
             seen[name] = value
         if seen.get(b"host") != HOST.encode() or seen.get(b"cookie", b"").count(b"__Host-cs=") > 1:
@@ -222,6 +240,41 @@ class Lax(Base):
             if not more:
                 return
             buf = (buf + more)[-(1 << 20):]
+
+
+class IgnoresEncoding(Strict):
+    """Strict, except that Content-Encoding is neither refused nor applied."""
+
+    refused_fields = REFUSED_FIELDS - {b"content-encoding"}
+
+
+class Inflates(IgnoresEncoding):
+    """Strict, except that a compressed request body is decompressed."""
+
+    def decode(self, head, body):
+        coding = re.search(rb"(?i)\r\ncontent-encoding: (gzip|deflate)\r\n", head)
+        if not coding:
+            return body
+        return gzip.decompress(body) if coding.group(1) == b"gzip" else zlib.decompress(body)
+
+
+class LaxClosing(Lax):
+    """`Lax`, but it closes once a client pauses for `idle` seconds."""
+
+    idle = 0.15
+
+    def serve(self, conn):
+        conn.settimeout(self.idle)
+        super().serve(conn)  # the timeout is an OSError: `_run` closes
+
+
+class Drops(Strict):
+    """Strict with whole heads; drops at once a connection that does not open with one."""
+
+    def serve(self, conn):
+        conn.settimeout(0.05)  # a silent client is dropped too
+        if b"\r\n\r\n" in conn.recv(65536, socket.MSG_PEEK):
+            super().serve(conn)
 
 
 class Deny(Base):

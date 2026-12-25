@@ -10,7 +10,7 @@ python3 tools/load/harness.py --list
 python3 -m unittest discover -s tools/load/tests -t tools/load/tests
 ```
 
-Options: `--only ID`, `--skip-slow`, `--hold N`, `--max-connections N`, `--max-seconds N`. A full run takes about 4 to 5 minutes at the documented limits. Exit: 0 every case run passed, 1 a case failed, 2 refused target or could not check (failed control, limit page, bound reached, unreachable).
+Options: `--only ID`, `--skip-slow`, `--hold N`, `--max-connections N`, `--max-seconds N`. A full run takes about 4 to 5 minutes at the documented limits. Exit: 0 every case run passed, 1 a case failed, 2 refused target or could not check (failed control, limit page, deadline not exercised, bound reached, unreachable). A server that stops answering mid-run fails `control-after`, so that run exits 1.
 
 The packaged socket is `/run/candor/source-web/http.sock` (`deploy/README.md`; IMPL-RM2 §5 says `/run/candor/web.sock`), mode 0660, so the caller needs that group. Run it against a test instance: it uses connection slots and rate-limit budget.
 
@@ -21,10 +21,12 @@ The packaged socket is `/run/candor/source-web/http.sock` (`deploy/README.md`; I
 
 ## What is checked
 
-A case passes only if the server **closes** the connection with at most one complete response and the expected outcome. Two controls (`GET /en/`, and `POST /en/leave` with a cookie naming no session, which changes no state) must be 200 first, or nothing else runs; `GET /en/` is repeated at the end. Most cases are built on those two requests, so that a server tolerating the hostile part answers 200. Expected outcomes are the refusals of `crates/candor-intake-web` (500 uniform page, 405), read against 07 §5.1 and §11.
+A case passes only if the server **closes** the connection with at most one complete response and the expected outcome. Two controls (`GET /en/`, and `POST /en/leave` with a cookie naming no session, which changes no state) must be 200 first, or nothing else runs; `GET /en/` is repeated at the end. Most cases are built on those two requests, so that a server tolerating the hostile part answers 200. Not all can be: the decompression bombs, for one, are refused whether or not compression is accepted. Expected outcomes are the refusals of `crates/candor-intake-web` (500 uniform page, 405), read against 07 §5.1 and §11.
+
+A slow case that is closed well before its documented deadline (more than 5 s early, or in the first half of it) is INCONCLUSIVE: the deadline was not seen at work. `slow-hold` is INCONCLUSIVE too unless every held connection was still open after the other request was answered. `slow-read` has no lower bound.
 
 - ST-075: Transfer-Encoding and Content-Length ambiguity, CRLF and token syntax, request line and version, Host and duplicate fields, pipelining (also behind a slow body), two interleaved connections.
-- ST-101: head, request line, header count and body over their limits (07 §11 names 413 for bodies; the server answers 500, SPEC-NOTES decision 6; both pass), compressed request bodies, slow PROXY line, head and body, a client that reads nothing, many unfinished heads at once.
+- ST-101: head, request line, header count and body over their limits (07 §11 names 413 for bodies; the server answers 500, SPEC-NOTES decision 6; both pass), `Content-Encoding` (two small bodies that would otherwise be accepted show whether it is ignored or decompressed; the gzip and deflate bombs alone cannot), slow PROXY line, head and body, a client that reads nothing, many unfinished heads at once.
 
 ## What is not covered
 
@@ -35,4 +37,4 @@ A case passes only if the server **closes** the connection with at most one comp
 - Exhaustion at ST-101 scale: above 512 held connections the server answers the busy page by design, and `slow-hold` reports INCONCLUSIVE.
 - Response headers and size classes (ST-074, AT-046), rate limits (ST-079), login timing, fuzzing (ST-043, ST-044), ST-100, ST-109, ST-122.
 
-The self-tests run each case against a strict and a lax fake server (controls against one that refuses everything). Passing against the fakes says nothing about Candor.
+The self-tests run each case against a strict and a lax fake server (controls against one that refuses everything); fakes with one fault each cover compression, early closes and, for the non-slow cases, status and response count. Passing against the fakes says nothing about Candor.

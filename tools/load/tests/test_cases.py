@@ -2,6 +2,8 @@
 """Every case is shown to pass against the strict fake and to fail against a bad one."""
 import dataclasses
 import re
+import socket
+import time
 import unittest
 
 import context
@@ -45,6 +47,53 @@ class AllCases(unittest.TestCase):
                 with self.subTest(case=case.id):
                     verdict, reason = run(case, server)
                     self.assertEqual(verdict, judge.FAIL, reason)
+
+    def test_a_server_that_ignores_content_encoding_is_seen(self):
+        with fakes.IgnoresEncoding(QUICK) as server:
+            self.assertEqual(run(cases.by_id("control-post"), server)[0], judge.PASS)
+            verdict, reason = run(cases.by_id("body-encoding-plain"), server)
+        self.assertEqual(verdict, judge.FAIL, reason)
+
+    def test_a_server_that_decompresses_request_bodies_is_seen(self):
+        with fakes.Inflates(QUICK) as server:
+            self.assertEqual(run(cases.by_id("control-post"), server)[0], judge.PASS)
+            verdict, reason = run(cases.by_id("body-encoding-gzip"), server)
+        self.assertEqual(verdict, judge.FAIL, reason)
+
+    def test_status_and_response_count_are_checked_against_a_server_that_closes(self):
+        with fakes.LaxClosing() as server:
+            for case in cases.ALL:
+                if case.id in CONTROLS or case.slow:
+                    continue
+                with self.subTest(case=case.id):
+                    verdict, reason = run(case, server)
+                    self.assertEqual(verdict, judge.FAIL, reason)
+
+    def test_a_close_before_the_deadline_is_not_a_pass(self):
+        with fakes.Drops(QUICK) as server:
+            for case_id in ("slow-silent", "slow-after-proxy", "slow-proxy-line", "slow-head", "slow-hold"):
+                with self.subTest(case=case_id):
+                    verdict, reason = run(cases.by_id(case_id), server)
+                    self.assertEqual(verdict, judge.INCONCLUSIVE, reason)
+        with fakes.LaxClosing() as server:
+            for case_id in ("slow-body-stall", "slow-body-trickle"):
+                with self.subTest(case=case_id):
+                    verdict, reason = run(cases.by_id(case_id), server)
+                    self.assertNotEqual(verdict, judge.PASS, reason)
+
+    def test_hold_needs_the_connections_held_while_others_are_served(self):
+        class ShortHeadTimeout(fakes.Strict):
+            def serve(self, conn):
+                if b"\r\n\r\n" not in conn.recv(65536, socket.MSG_PEEK):
+                    time.sleep(0.05)
+                    return
+                time.sleep(0.15)  # the control is answered only after the held ones are gone
+                super().serve(conn)
+
+        with ShortHeadTimeout(QUICK) as server:
+            verdict, reason = run(cases.by_id("slow-hold"), server, hold=4)
+        self.assertEqual(verdict, judge.INCONCLUSIVE, reason)
+        self.assertIn("0 of 4", reason)
 
     def test_controls_fail_against_a_server_that_refuses_everything(self):
         with fakes.Deny() as server:
