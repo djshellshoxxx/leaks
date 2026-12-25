@@ -16,8 +16,14 @@ def _clip(value):
     return ascii(value[:100])[:140]
 
 
+def _limited(*sources):
+    """Each source has its own limit, so that one cannot push the others out of the report."""
+    return [finding for source in sources for finding in source[:markup.MAX_FINDINGS]]
+
+
 def _headers(release, route, response):
-    findings = []
+    """Findings about the header names and, separately, about their values."""
+    names = []
     wanted = [name for name, _ in route["headers"]]
     if route["type"] == "page":
         wanted.append("Set-Cookie")
@@ -29,9 +35,10 @@ def _headers(release, route, response):
             if name in left:
                 left.remove(name)
             else:
-                findings.append(f"unexpected or repeated header {_clip(name)}")
-        findings.extend(f"missing header {name}" for name in left)
-        findings = findings or ["headers are not in the released order"]
+                names.append(f"unexpected or repeated header {_clip(name)}")
+        names.extend(f"missing header {name}" for name in left)
+        names = names or ["headers are not in the released order"]
+    findings = []
     values = {name.lower(): value for name, value in route["headers"]}
     cookie = release["pre_session_cookie"]
     cookie_re = re.escape(cookie["name"]) + "=[0-9a-f]{64}" + re.escape(cookie["attributes"])
@@ -43,27 +50,28 @@ def _headers(release, route, response):
             findings.append("Set-Cookie is not the released pre-session cookie")
         elif name == PAD_HEADER and value.strip("0"):
             findings.append("X-Pad holds something other than padding")
-    return findings
+    return names, findings
 
 
 def compare(release, route, response):
-    findings = list(response.faults)
+    faults = list(response.faults)
     if response.status_line != "HTTP/1.1 200 OK":
-        findings.append(f"status is {_clip(response.status_line)}, not 200 OK")
+        status = [f"status is {_clip(response.status_line)}, not 200 OK"]
         for name, value in response.headers:
             if 300 <= response.status < 400 and name.lower() == "location":
-                findings.append(f"redirect not followed: {_clip(value)}")
-        return findings[:markup.MAX_FINDINGS]
-    findings += _headers(release, route, response)
+                status.append(f"redirect not followed: {_clip(value)}")
+        return _limited(faults, status)
+    names, values = _headers(release, route, response)
+    framing = []
     if response.head_bytes != release["head_bytes"]:
-        findings.append(f"response head is {response.head_bytes} bytes, not {release['head_bytes']}")
+        framing.append(f"response head is {response.head_bytes} bytes, not {release['head_bytes']}")
     if len(response.body) != route["body_bytes"]:
-        findings.append(f"body is {len(response.body)} bytes, not {route['body_bytes']}")
+        framing.append(f"body is {len(response.body)} bytes, not {route['body_bytes']}")
+    body = []
     if route["type"] == "static":
         if hashlib.sha256(response.body).hexdigest() != route["body_sha256"]:
-            findings.append("body digest differs from the release")
+            body.append("body digest differs from the release")
     else:
         screen = route["path"].removeprefix("/" + route["language"])
-        findings += markup.check_page(response.body, release["style_sha256"], route["language"],
-                                      screen)
-    return findings[:markup.MAX_FINDINGS]
+        body = markup.check_page(response.body, release["style_sha256"], route["language"], screen)
+    return _limited(faults, names, values, framing, body)

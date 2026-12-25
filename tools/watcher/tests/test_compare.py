@@ -3,6 +3,7 @@ import unittest
 
 import support
 import compare
+import markup
 import onionhttp
 import releaselist
 
@@ -37,6 +38,14 @@ class Compare(unittest.TestCase):
         for name, headers in cases.items():
             with self.subTest(name):
                 self.assertTrue(check(PAGE, support.page_response(headers=headers)))
+
+    def test_header_findings_do_not_push_out_the_others(self):
+        many = [[f"A{i}", "1"] for i in range(2 * markup.MAX_FINDINGS)]
+        weak = changed("Content-Security-Policy", "default-src *")
+        body = support.page(main="<script></script>")
+        out = "; ".join(check(PAGE, support.page_response(body=body, headers=weak + many)))
+        self.assertIn("unexpected element <script>", out)
+        self.assertIn("header 'Content-Security-Policy' differs", out)
 
     def test_the_route_path_selects_the_screen(self):
         login = dict(PAGE, path="/en/login")
