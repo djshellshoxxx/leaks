@@ -49,6 +49,15 @@ def read_text(path: Path) -> str:
         raise LintError(f"cannot read {path}: {exc}") from exc
 
 
+def read_source(path: Path) -> str:
+    """Rust source with its line endings untouched: rustc ends a line at LF only,
+    and `read_text` would turn a bare CR into one."""
+    try:
+        return path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LintError(f"cannot read {path}: {exc}") from exc
+
+
 def read_toml(path: Path) -> dict:
     try:
         return tomllib.loads(read_text(path))

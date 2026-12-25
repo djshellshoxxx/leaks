@@ -28,6 +28,7 @@ python3 security/lints/tm_lint.py
 python3 security/lints/tm_lint.py --self-test
 python3 security/lints/tm_lint.py --pr-body body.txt --changed changed.txt
 python3 security/lints/test_grounding.py
+python3 security/lints/test_rustscan.py
 ```
 
 The last form is the `tm-link` rule. It rejects links to unapproved drafts
@@ -35,6 +36,10 @@ unless `--allow-draft` is given. Today every model is a draft.
 
 `test_grounding.py` pins statements in the models and policy tables to the code
 they describe, so a later change on either side is noticed.
+
+`test_rustscan.py` checks how `lints/rustscan.py` reads Rust: literals, comments
+and which code is test-only. `tools/arch/rng_lint.py` uses the same reader, so
+the file also checks that lint's view of those cases.
 
 Exit status is 0 (clean), 1 (findings) or 2 (could not run). Each lint has
 passing and seeded failing fixtures in `lints/fixtures/`.
@@ -45,9 +50,17 @@ CI must run the lints from the base branch, so a pull request cannot edit the
 check that judges it.
 
 Limits of the text checks: an `allow` on a single function or statement passes
-and is left to review; macro expansion, `include!` and `#[path]` are not
-followed, and a crate whose production code uses either gets no exemption for
-`#[cfg(test)] mod name;` files.
+and is left to review. Macro expansion (also a renamed `include!`, or a
+user-defined attribute named `test`), `include!` and `#[path]` are not followed,
+and a crate whose production code uses either of the last two gets no exemption
+for `#[cfg(test)] mod name;` files or for the files below a `#![cfg(test)]` file.
+
+Code counts as test code only under `#![cfg(test)]` at the head of a file, or
+under `cfg(test)`, `cfg(all(test, ..))`, `test` or `tokio::test` on an item. A
+test attribute on a generic parameter, argument of a `name!` invocation, field,
+variant, match arm or statement exempts nothing, so it can raise a finding in
+code that only tests compile. A first line starting `#!` is skipped where rustc
+drops it: unless `[` follows, after whitespace and non-doc comments.
 
 ## Changing things
 

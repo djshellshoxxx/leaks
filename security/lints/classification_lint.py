@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import LintError, read_text, read_toml, repo_files, run_fixtures  # noqa: E402
+from common import LintError, read_source, read_text, read_toml, repo_files, run_fixtures  # noqa: E402
 from floor import (  # noqa: E402
     BAN_ALLOW_SITES,
     CLIPPY_FLOOR,
@@ -224,12 +224,12 @@ def is_wide(code: str, attrs: list, index: int) -> bool:
     return WIDE_ITEM_RE.match(code, end) is not None
 
 
-def check_allows(crate: str, sources: dict[str, str], allow_listed: bool, findings: list) -> None:
+def check_allows(crate: str, sources: dict[str, str], roots: set[str], allow_listed: bool, findings: list) -> None:
     """Module-wide or wider `allow`/`expect` of a deny-set lint in production code.
 
     An attribute on a single function or statement passes: it is visible in the
     diff it appears in and is left to review."""
-    test_files = test_only_files(sources)
+    test_files = test_only_files(sources, roots)
     for path, code in sources.items():
         if path in test_files:
             continue
@@ -242,7 +242,6 @@ def check_allows(crate: str, sources: dict[str, str], allow_listed: bool, findin
                 continue
             if re.match(r"#!?\[cfg_attr\((test|all\(test,[^()]*\)),", attr):
                 continue
-            attr = re.sub(r"\br#", "", attr)  # `r#name` means `name`
             if not re.search(r"\b(allow|expect)\(", attr):
                 continue
             named = {RENAMED_LINTS.get(n, n) for n in re.findall(r"[\w:]+", attr)}
@@ -322,7 +321,7 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
             or f in custom
         ]
         stripped = {
-            f: strip_rust(read_text(root / f))
+            f: strip_rust(read_source(root / f))
             for f in files
             if f.startswith(prefix) and (f.endswith(".rs") or f in custom)
         }
@@ -331,7 +330,7 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
             for f, code in stripped.items()
             if f in custom or not f.removeprefix(prefix).startswith(NOT_PRODUCTION_DIRS)
         }
-        check_allows(crate, production, crate in allow, findings)
+        check_allows(crate, production, set(custom), crate in allow, findings)
 
         if crate in allow:
             for tool, table in workspace.items():
