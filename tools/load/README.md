@@ -1,0 +1,38 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# Hostile-request harness for the intake web server
+
+Stdlib Python (Linux: it uses `epoll`). A defensive test of **our own** server for ST-075 and ST-101 (RM2-09). **Not wired into CI or any service.** It is not `smuggler.py` or `slowhttptest`, which IMPL-RM2 §5 names.
+
+```sh
+python3 tools/load/harness.py --unix PATH --host ONION          # ONION: the configured host name
+python3 tools/load/harness.py --tcp 127.0.0.1:8080 --host ONION # e.g. through socat
+python3 tools/load/harness.py --list
+python3 -m unittest discover -s tools/load/tests -t tools/load/tests
+```
+
+Options: `--only ID`, `--skip-slow`, `--hold N`, `--max-connections N`, `--max-seconds N`. A full run takes about 4 to 5 minutes at the documented limits. Exit: 0 every case run passed, 1 a case failed, 2 refused target or could not check (failed control, limit page, bound reached, unreachable).
+
+The packaged socket is `/run/candor/source-web/http.sock` (`deploy/README.md`; IMPL-RM2 §5 says `/run/candor/web.sock`), mode 0660, so the caller needs that group. Run it against a test instance: it uses connection slots and rate-limit budget.
+
+## Guard and bounds
+
+- Targets: a unix socket, or a literal `127.x.y.z` / `[::1]` address. No host names, so nothing is resolved. The guard checks the address, **not what listens there**: a forwarder (socat, `ssh -L`) can lead elsewhere.
+- Per run: 512 connections (cap 4096), 600 s (cap 900), 4 MiB sent, 64 MiB received; 256 KiB per response; at most 1024 held at once (`--hold`, default 32).
+
+## What is checked
+
+A case passes only if the server **closes** the connection with at most one complete response and the expected outcome. Two controls (`GET /en/`, and `POST /en/leave` with a cookie naming no session, which changes no state) must be 200 first, or nothing else runs; `GET /en/` is repeated at the end. Most cases are built on those two requests, so that a server tolerating the hostile part answers 200. Expected outcomes are the refusals of `crates/candor-intake-web` (500 uniform page, 405), read against 07 §5.1 and §11.
+
+- ST-075: Transfer-Encoding and Content-Length ambiguity, CRLF and token syntax, request line and version, Host and duplicate fields, pipelining (also behind a slow body), two interleaved connections.
+- ST-101: head, request line, header count and body over their limits (07 §11 names 413 for bodies; the server answers 500, SPEC-NOTES decision 6; both pass), compressed request bodies, slow PROXY line, head and body, a client that reads nothing, many unfinished heads at once.
+
+## What is not covered
+
+- Anything through tor (ST-075 says tor → C-06): this talks to the web server's socket.
+- Multipart uploads: size caps, the minimum upload rate, upload slots (they need a session).
+- The 120 s write deadline: a page fits the socket buffer, so `slow-read` only shows that the server closes when nothing is read.
+- Memory, CPU and descriptor use. "No exhaustion" here means only that requests are still served.
+- Exhaustion at ST-101 scale: above 512 held connections the server answers the busy page by design, and `slow-hold` reports INCONCLUSIVE.
+- Response headers and size classes (ST-074, AT-046), rate limits (ST-079), login timing, fuzzing (ST-043, ST-044), ST-100, ST-109, ST-122.
+
+The self-tests run each case against a strict and a lax fake server (controls against one that refuses everything). Passing against the fakes says nothing about Candor.
