@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# security/ retiered to T2.
+expect = ["CL007"]
+messages = ['security/ is T2']
+extends = "good.toml"
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T2"
+reason = "fixture"
+'''

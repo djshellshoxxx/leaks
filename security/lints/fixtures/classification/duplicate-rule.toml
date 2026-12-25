@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Two rules for one path.
+expect = ["CL002"]
+messages = ['duplicate rule']
+extends = "good.toml"
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''

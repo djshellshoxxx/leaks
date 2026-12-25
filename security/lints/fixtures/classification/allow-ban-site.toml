@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A clippy.toml ban allowed outside the reviewed sites.
+expect = ["LW004"]
+messages = ['allows clippy::disallowed_methods']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+#![allow(clippy::disallowed_methods)]
+'''

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crate that compiles C is missing from the inventory.
+expect = ["MU001"]
+extends = "good.toml"
+
+[files]
+"security/memory-unsafe-inventory.md" = '''
+nothing
+'''

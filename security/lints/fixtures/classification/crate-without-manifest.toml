@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crate directory with no manifest has no lint settings.
+expect = ["LW002"]
+messages = ['crate without Cargo.toml: candor-app']
+extends = "good.toml"
+remove = ["crates/candor-app/Cargo.toml"]

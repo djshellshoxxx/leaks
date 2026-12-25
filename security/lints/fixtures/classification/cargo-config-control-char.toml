@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Build scripts split CARGO_ENCODED_RUSTFLAGS on U+001F.
+expect = ["LW001"]
+messages = ['may only carry']
+extends = "good.toml"
+
+[files]
+".cargo/config.toml" = '''
+[build]
+rustflags = ["--remap-path-prefix=/a=/b\u001f--cap-lints=allow"]
+'''
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+reason = "fixture"
+'''

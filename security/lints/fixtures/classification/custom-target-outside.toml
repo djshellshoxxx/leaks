@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A target path that leaves the crate.
+expect = ["LW004"]
+messages = ['outside the crate']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "x"
+[lints]
+workspace = true
+[lib]
+path = "../x.rs"
+'''

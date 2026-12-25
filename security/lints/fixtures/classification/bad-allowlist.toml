@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Allow-list names a T1 crate and a missing crate.
+expect = ["US001"]
+messages = ['does not exist: candor-gone', 'must be T0: candor-app']
+extends = "good.toml"
+
+[files]
+"security/unsafe-allowlist.toml" = '''
+[[crate]]
+name = "candor-memlock"
+reason = "fixture"
+[[crate]]
+name = "candor-app"
+reason = "x"
+[[crate]]
+name = "candor-gone"
+reason = "x"
+'''

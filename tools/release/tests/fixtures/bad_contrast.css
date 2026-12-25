@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Seeded failing fixture: low-contrast muted text, a literal colour, an unpaired token. */
+:root{--bg:#fff;--fg:#111;--muted:#999;--brand:#ff0}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#f2f2f2;--muted:#777}}
+body{color:var(--fg);background:var(--bg)}
+.hint{color:var(--muted)}
+.logo{color:var(--brand)}
+.promo{border:1px solid red}

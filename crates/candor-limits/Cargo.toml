@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-limits"
+version = "0.1.0"
+description = "Candor typed limits and timing constants generated from tools/constants.json (ST-167)"
+license = "AGPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = { version = "=1.0.149", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

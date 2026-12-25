@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Allow-listed crate that is not T0.
+expect = ["US001"]
+messages = ['allow-listed crate must be T0']
+extends = "good.toml"
+
+[files]
+"security/unsafe-allowlist.toml" = '''
+[[crate]]
+name = "candor-memlock"
+reason = "fixture"
+[[crate]]
+name = "candor-app"
+reason = "x"
+'''

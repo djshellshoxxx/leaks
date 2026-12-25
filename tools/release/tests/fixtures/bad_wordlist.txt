@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Seeded failing fixture for wordlist admission.
+abacus
+Abdomen
+cafe
+café
+t-shirt
+abacus
+11111	zebra

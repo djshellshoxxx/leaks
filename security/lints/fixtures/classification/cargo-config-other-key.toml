@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Another key is refused even when its value looks like a remap flag.
+expect = ["LW001"]
+messages = ['may only carry']
+extends = "good.toml"
+
+[files]
+".cargo/config.toml" = '''
+[build]
+rustc-wrapper = "--remap-path-prefix=/a=/b"
+'''
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+'''
+new = '''
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = "security/"
+'''

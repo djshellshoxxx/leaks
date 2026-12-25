@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# candor-core retiered to T2.
+expect = ["CL007"]
+messages = ['crates/candor-core/ is T2']
+extends = "good.toml"
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "crates/candor-core/"
+tier = "T0"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "crates/candor-core/"
+tier = "T2"
+reason = "fixture"
+'''

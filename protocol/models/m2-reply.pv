@@ -1,0 +1,182 @@
+(*
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+M2: staff reply to a source and source-side verification (specs/04 sections 9.9, 11.3, 11.5,
+13.5, 14.5 VR-7; ADR-030, ADR-039; CRYPTO-019). FM-2.
+
+Honest: members' Desks, sources. Attacker: network, intake, relay, core; own sources and own
+members (with roster entries); adaptive compromise of member identity keys (K08) and of source
+passphrases. Conservative: src_pk and every mailbox_id are public (the real system keeps src_pk
+inside ciphertext). The roster table stands for the directory, verified as in M3a and M3b.
+A member's K08 also signs directory entries (cross-protocol oracle, INC-63).
+A member has one K08 (one USER_KEYS entry) and may sit in the rosters of several channels; the
+model gives every honest member two channels, which the attacker chooses.
+The mailbox_id and src_pk a Desk replies to are taken from the submission. Nothing binds the two
+to each other, so the attacker chooses them independently.
+*)
+
+free ask_k08, ask_source: bitstring.
+
+table roster(bitstring, bitstring, bitstring).   (* channel, K08 public key, role label *)
+
+event SourceCompromised(bitstring).
+event HonestSourceKey(bitstring).
+event K08Compromised(bitstring).
+event RosterLabel(bitstring, bitstring, bitstring).
+(* Desk: K08 public, channel, mailbox, seq, day, body, label, recipient src_pk *)
+event Replied(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+(* Source: the same fields; the last one is its own src_pk *)
+event SourceAccepts(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event AcceptsOnce(bitstring, bitstring, bitstring).
+event RepliedOnce(bitstring, bitstring, bitstring).
+
+(*@variant broken no-sig-labels: K08 signs replies and directory entries without domain labels *)
+(*@variant broken no-roster-check: the source takes the signer key from the reply instead of the roster *)
+(*@variant fix fix-channel: the signed inner map also holds the channel, and the source checks it *)
+(*@variant fix fix-channel-recipient: the signed inner map also holds the channel and src_pk, and the source checks both *)
+(*@variant fix fix-label: the source also requires the signed role label to be the signer's roster label *)
+
+(*@lemma R1-reply-secrecy [V-honest-reply-accepted,V-compromised-source-reads]: a reply body stays secret unless the source's passphrase leaks *)
+query v, ch, mb, sq, d, b, lab, p: bitstring;
+  event(Replied(v, ch, mb, sq, d, b, lab, p)) && event(HonestSourceKey(p)) && attacker(b)
+  ==> event(SourceCompromised(p)).
+
+(*@finding R2-reply-authenticity-kci: a source accepts a reply only as the rostered member signed it
+   (channel, mailbox, seq, day, body, label), even if the source's own passphrase is known to
+   the attacker (no key-compromise impersonation). False: the channel is only in the info of the
+   unauthenticated HPKE stanza, not under the signature (04 section 13.5), so whoever opens the
+   stanza re-wraps CK for another channel whose roster holds the same member *)
+query v, ch, mb, sq, d, b, lab, q, p: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q))
+  ==> event(Replied(v, ch, mb, sq, d, b, lab, p)) || event(K08Compromised(v)).
+
+(*@lemma R2a-signed-fields-kci [V-honest-reply-accepted,V-forged-with-stolen-k08,V-accepts-after-passphrase-leak]: what the signature does
+   cover: an accepted reply was signed by that member with this mailbox, seq, day, body and
+   label, in some channel and for some source key. Holds with the source's own passphrase known
+   to the attacker, and although K08 also signs directory entries (labels separate them) *)
+query v, ch, mb, sq, d, b, lab, q, ch2, p: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q))
+  ==> event(Replied(v, ch2, mb, sq, d, b, lab, p)) || event(K08Compromised(v)).
+
+(*@lemma R2b-context-binding-honest-source [V-honest-reply-accepted,V-two-channels]: the channel and the source key are also as the member
+   meant them, unless K08 leaks, this source's passphrase leaks, or the member sent this same
+   reply to another source key under this mailbox_id *)
+query v, ch, mb, sq, d, b, lab, q, ch2, p: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q))
+  ==> event(Replied(v, ch, mb, sq, d, b, lab, q)) || event(K08Compromised(v))
+   || event(SourceCompromised(q))
+   || (event(Replied(v, ch2, mb, sq, d, b, lab, p)) && p <> q).
+
+(*@finding R5-recipient-bound: a source accepts only replies that a member sealed to that source.
+   False, also without any key compromise: src_pk is not under the signature, so the holder of
+   another source key that names the victim's mailbox_id forwards the reply it received *)
+query v, ch, mb, sq, d, b, lab, q, ch2: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q))
+  ==> event(Replied(v, ch2, mb, sq, d, b, lab, q)) || event(K08Compromised(v))
+   || event(SourceCompromised(q)).
+
+(*@finding R3-role-label-bound: the role label a source sees is the signer's own label in the
+   roster. 04 section 13.5 and VR-7 check only that the signer is in the roster, so one
+   rostered member can sign a reply under another member's label *)
+query v, ch, mb, sq, d, b, lab, q: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q)) ==> event(RosterLabel(ch, v, lab)).
+
+(*@limit R4-replay: a stateless source accepts the same reply in every session; rejecting a
+   replayed or withheld-then-older reply needs a stored per-mailbox reply_seq, which the
+   vault contents of 04 section 11.8 do not list *)
+query i, mb, sq, o: bitstring; inj-event(AcceptsOnce(i, mb, sq)) ==> inj-event(RepliedOnce(mb, sq, o)).
+
+(*@reach V-honest-reply-accepted *)
+query v, ch, mb, sq, d, b, lab, p: bitstring;
+  event(Replied(v, ch, mb, sq, d, b, lab, p)) && event(SourceAccepts(v, ch, mb, sq, d, b, lab, p)).
+(*@reach V-compromised-source-reads *)
+query v, ch, mb, sq, d, b, lab, p: bitstring;
+  event(Replied(v, ch, mb, sq, d, b, lab, p)) && event(SourceCompromised(p)) && attacker(b).
+(*@reach V-forged-with-stolen-k08 *)
+query v, ch, mb, sq, d, b, lab, q: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, q)) && event(K08Compromised(v)).
+(*@reach V-accepts-after-passphrase-leak *)
+query v, ch, mb, sq, d, b, lab, p: bitstring;
+  event(Replied(v, ch, mb, sq, d, b, lab, p)) && event(SourceAccepts(v, ch, mb, sq, d, b, lab, p))
+  && event(SourceCompromised(p)).
+(*@reach V-two-channels *)
+query v, ch, ch2, mb, sq, d, b, lab, mb2, sq2, d2, b2, lab2, p: bitstring;
+  event(SourceAccepts(v, ch, mb, sq, d, b, lab, p)) && event(SourceAccepts(v, ch2, mb2, sq2, d2, b2, lab2, p))
+  && ch <> ch2.
+
+letfun reply_info(ch: bitstring, mb: bitstring) = (L_WRAP_REPLY, suite, tenant, ch, mb).
+letfun reply_msg(hdr: bitstring, inner: bitstring) =
+  (L_SIG_REPLY, hash(hdr), hash(inner)) (*-no-sig-labels*)
+  (*+no-sig-labels (hash(hdr), hash(inner)) +*)
+  .
+letfun kd_msg(x: bitstring) =
+  (L_SIG_KD, x) (*-no-sig-labels*)
+  (*+no-sig-labels x +*)
+  .
+
+(* Desk of a rostered member: replies to any (channel, mailbox, src_pk) the case gives it.
+   Sequence numbers and days are attacker-chosen (the attacker schedules). *)
+let Desk(k08: bitstring, ch: bitstring, lab: bitstring) =
+  in(c, (mb: bitstring, p: bitstring, sq: bitstring, d: bitstring));
+  new b: bitstring; new ck: bitstring; new oid: bitstring; new n: bitstring; new r: bitstring;
+  let hdr = (T_REPLY, tenant, empty, empty, empty, oid, empty, n) in
+  let eh = hash((E_USER_KEYS, vk_of(k08))) in
+  let ctx = empty in (*-fix-channel*) (*-fix-channel-recipient*)
+  (*+fix-channel let ctx = ch in +*)
+  (*+fix-channel-recipient let ctx = (ch, p) in +*)
+  let inner = (mb, sq, d, b, eh, lab, ctx) in
+  let mac = hmac(k_mac(ck, oid), hdr) in
+  event Replied(vk_of(k08), ch, mb, sq, d, b, lab, p);
+  event RepliedOnce(mb, sq, oid);
+  out(c, (hdr, mac, aead(k_pay(ck, n), empty, empty, (inner, sign(k08, reply_msg(hdr, inner)))),
+          hpke(p, reply_info(ch, mb), hash((hdr, mac)), ck, r))).
+
+let Member() =
+  in(c, (ch1: bitstring, lab1: bitstring, ch2: bitstring, lab2: bitstring));
+  new k08: bitstring;
+  event RosterLabel(ch1, vk_of(k08), lab1);
+  insert roster(ch1, vk_of(k08), lab1);
+  event RosterLabel(ch2, vk_of(k08), lab2);
+  insert roster(ch2, vk_of(k08), lab2);
+  out(c, vk_of(k08));
+  ( (!Desk(k08, ch1, lab1))
+  | (!Desk(k08, ch2, lab2))
+  | (!in(c, x: bitstring); out(c, sign(k08, kd_msg(x))))
+  | (in(c, =ask_k08); event K08Compromised(vk_of(k08)); out(c, k08)) ).
+
+let RogueMember() =
+  in(c, (ch: bitstring, v: bitstring, lab: bitstring));
+  event K08Compromised(v);
+  event RosterLabel(ch, v, lab);
+  insert roster(ch, v, lab).
+
+(* Fetch-all retrieval (ADR-039): the source trial-decrypts every entry it is given. *)
+let Retrieve(sk: bitstring, ch: bitstring, mb: bitstring) =
+  in(c, (hdr: bitstring, mac: bitstring, ct: bitstring, st: bitstring));
+  let (=T_REPLY, =tenant, =empty, =empty, =empty, oid: bitstring, =empty, n: bitstring) = hdr in
+  let ck = hpke_open(sk, reply_info(ch, mb), hash((hdr, mac)), st) in
+  if mac = hmac(k_mac(ck, oid), hdr) then
+  let (inner: bitstring, sig: bitstring) = aead_open(k_pay(ck, n), empty, ct) in
+  let (=mb, sq: bitstring, d: bitstring, b: bitstring, eh: bitstring, lab: bitstring, ctx: bitstring) = inner in
+  if ctx = empty then (*-fix-channel*) (*-fix-channel-recipient*)
+  (*+fix-channel if ctx = ch then +*)
+  (*+fix-channel-recipient if ctx = (ch, pk_of(sk)) then +*)
+  get roster(=ch, v, rlab) suchthat hash((E_USER_KEYS, v)) = eh in (*-no-roster-check*)
+  (*+no-roster-check let v = eh in let rlab = lab in +*)
+  (*+fix-label if rlab = lab then +*)
+  if verify(v, reply_msg(hdr, inner), sig) then
+  event SourceAccepts(v, ch, mb, sq, d, b, lab, pk_of(sk));
+  new i: bitstring;
+  event AcceptsOnce(i, mb, sq).
+
+let Source() =
+  new seed: bitstring;
+  let sk = kdf(seed, L_SOURCE_SALT, L_SOURCE_KEM) in
+  event HonestSourceKey(pk_of(sk));
+  out(c, pk_of(sk));
+  ( (!in(c, ch: bitstring); new idx: bitstring;
+      let mb = kdf(seed, L_SOURCE_SALT, (L_SOURCE_MAILBOX, idx)) in
+      out(c, mb); !Retrieve(sk, ch, mb))
+  | (in(c, =ask_source); event SourceCompromised(pk_of(sk)); out(c, seed)) ).
+
+process (!Member()) | (!RogueMember()) | (!Source())

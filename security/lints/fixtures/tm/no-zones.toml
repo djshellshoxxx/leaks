@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Data flow without zones.
+expect = ["TM003"]
+messages = ["needs a Mermaid diagram"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+  subgraph Z-CORE
+    a[x]
+  end'''
+new = '''
+  a[x]'''

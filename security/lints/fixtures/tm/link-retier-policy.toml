@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Retiering to T2 does not lift a floor path.
+expect = ["TL001"]
+messages = ["security/classification.toml"]
+extends = "good.toml"
+pr_body = '''
+Fix.
+'''
+changed = ["security/classification.toml"]
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "docs/"'''
+new = '''
+[[rule]]
+path = "security/classification.toml"
+tier = "T2"
+reason = "x"
+[[rule]]
+path = "crates/candor-authz/"
+tier = "T2"
+reason = "x"
+[[rule]]
+path = ".github/"
+tier = "T2"
+reason = "x"
+[[rule]]
+path = "docs/"'''

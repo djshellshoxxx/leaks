@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Allows in test code and on single functions pass.
+expect = []
+extends = "good.toml"
+
+[files]
+"crates/candor-app/src/lib.rs" = '''
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+#![cfg_attr(all(test, unix), allow(clippy::panic))]
+#[cfg(test)]
+mod vectors;
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+}
+#[cfg(all(test, unix))]
+#[allow(clippy::panic)]
+mod unix_tests {}
+#[allow(clippy::indexing_slicing)]
+pub fn one(v: &[u8]) -> u8 {
+    v[0]
+}
+'''
+"crates/candor-app/src/vectors.rs" = '''
+#![allow(clippy::unwrap_used)]
+mod deeper;
+'''
+"crates/candor-app/src/vectors/deeper.rs" = '''
+#![allow(clippy::panic)]
+'''
+"crates/candor-app/tests/it.rs" = '''
+#![allow(clippy::unwrap_used)]
+'''

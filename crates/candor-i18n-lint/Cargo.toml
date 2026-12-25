@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-i18n-lint"
+version = "0.1.0"
+description = "Translation security lint and per-locale approval gate for Candor Fluent catalogs (I18N-005, I18N-006, IMP-RM6-001/002)."
+license = "AGPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# SHA-256 only through candor-core (no direct crypto dependency).
+candor-core = { path = "../candor-core" }
+fluent-syntax = { version = "=0.12.0", default-features = false }
+serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "=1.0.149", default-features = false, features = ["std"] }
+unicode-normalization = { version = "=0.1.24", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

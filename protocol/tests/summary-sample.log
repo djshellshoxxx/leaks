@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+Query attacker(m) ==> event(A) is true.
+Verification summary:
+
+Query not (event(A(x)) && event(B(x))) is false.
+
+Query(ies):
+ - Query event(A(x)) ==> event(B(x)) is true.
+ - Query not event(C) is false.
+Associated restriction(s):
+ - Restriction event(C(x)) && event(C(y)) ==> x = y in process 1.
+Query inj-event(D(x)) ==> inj-event(E(x)) cannot be proved.
+Query attacker(m) is true.
+Query not attacker(n) is false.
+--------------------------------------------------------------

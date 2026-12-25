@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crate stops inheriting the workspace lints.
+expect = ["LW002", "LW004", "US003"]
+extends = "good.toml"
+
+[files]
+"crates/candor-app/Cargo.toml" = '''
+[package]
+name = "x"
+[lints.clippy]
+unwrap_used = "allow"
+'''

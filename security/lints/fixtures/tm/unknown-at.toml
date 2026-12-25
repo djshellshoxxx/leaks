@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# An AT id that does not exist.
+expect = ["TM006"]
+messages = ["unknown identifier AT-999"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+| AT-040 |
+'''
+new = '''
+| AT-999 |
+'''

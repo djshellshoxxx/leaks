@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# No threat mapped.
+expect = ["TM003"]
+messages = ["maps no threat"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+## 4. Threat mapping
+THR-001.'''
+new = '''
+## 4. Threat mapping
+None.'''

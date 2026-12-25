@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The same through the string form of target rustflags.
+expect = ["LW001"]
+messages = ['may only carry']
+extends = "good.toml"
+
+[files]
+".cargo/config.toml" = '''
+[target.x86_64-unknown-linux-gnu]
+rustflags = "--remap-path-prefix @x=y"
+'''
+
+[[replace]]
+file = "security/classification.toml"
+old = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+'''
+new = '''
+[[rule]]
+path = "security/"
+tier = "T1"
+reason = "fixture"
+[[rule]]
+path = ".cargo/"
+tier = "T1"
+reason = "fixture"
+'''

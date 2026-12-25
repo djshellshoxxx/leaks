@@ -22,6 +22,9 @@ criteria = "safe-to-deploy"
 [policy.candor-authz]
 criteria = "safe-to-deploy"
 
+[policy.candor-backup]
+criteria = "safe-to-deploy"
+
 [policy.candor-case]
 criteria = "safe-to-deploy"
 
@@ -31,13 +34,25 @@ criteria = "safe-to-deploy"
 [policy.candor-core]
 criteria = "safe-to-deploy"
 
+[policy.candor-desk-keystore]
+criteria = "safe-to-deploy"
+
 [policy.candor-ekv]
+criteria = "safe-to-deploy"
+
+[policy.candor-health]
+criteria = "safe-to-deploy"
+
+[policy.candor-i18n-lint]
 criteria = "safe-to-deploy"
 
 [policy.candor-intake-store]
 criteria = "safe-to-deploy"
 
 [policy.candor-intake-web]
+criteria = "safe-to-deploy"
+
+[policy.candor-limits]
 criteria = "safe-to-deploy"
 
 [policy.candor-log]
@@ -65,6 +80,9 @@ criteria = "safe-to-deploy"
 criteria = "safe-to-deploy"
 
 [policy.candor-source-ui]
+criteria = "safe-to-deploy"
+
+[policy.candor-support]
 criteria = "safe-to-deploy"
 
 [policy.candor-worker]

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A `.cargo` link or submodule hides the configuration behind it.
+expect = ["LW001"]
+messages = ['linked lint or cargo configuration: crates/candor-app/.cargo']
+extends = "good.toml"
+
+[files]
+"crates/candor-app/.cargo" = '''
+../../security
+'''

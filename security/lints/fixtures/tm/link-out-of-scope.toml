@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Model does not cover the changed crate.
+expect = ["TM008"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["crates/candor-y/src/lib.rs"]

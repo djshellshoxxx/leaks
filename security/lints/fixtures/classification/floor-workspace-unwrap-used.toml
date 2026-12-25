@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workspace switches unwrap_used off.
+expect = ["LW005"]
+messages = ['workspace clippy::unwrap_used is', '[workspace.lints] allows clippy::unwrap_used']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+unwrap_used = "deny"
+'''
+new = '''
+unwrap_used = "allow"
+'''

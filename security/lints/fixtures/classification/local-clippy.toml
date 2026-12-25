@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A crate-local clippy.toml replaces the workspace bans.
+expect = ["LW001"]
+extends = "good.toml"
+
+[files]
+"crates/candor-app/clippy.toml" = '''
+msrv = "1.94"
+'''

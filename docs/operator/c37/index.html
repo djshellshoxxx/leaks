@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+<!-- TEMPLATE, NOT PUBLISHABLE. See ../c37-site.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="onion-location" content="http://TODO-OPERATOR-ONION-ADDRESS/">
+<title>How to report safely</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="first-warning">
+<p><strong>If you are on a work device or work network, stop here.</strong> Don't use a work computer, a work phone or a work network for anything about a report.</p>
+<p>Find this site's address without using a work device or work network. If you saw the address on a poster, card or intranet page, write it down and type it into Tor Browser later, at home. Don't click a "speak up" or "report a concern" link on a work computer: visiting that page from work can be recorded, and that record can be compared with when a report arrives.</p>
+</div>
+<nav>
+<ul>
+<li><a href="index.html">How to report safely</a></li>
+<li><a href="protection.html">What is protected and what is not</a></li>
+<li><a href="outage.html">If the reporting site is down</a></li>
+<li><a href="accessibility.html">Accessibility</a></li>
+</ul>
+</nav>
+<main>
+<h1>TODO-OPERATOR-ORGANISATION-LABEL: how to report safely</h1>
+<p><strong>This page is not the reporting site, and it is not anonymous.</strong> Your network, and whoever can watch the server that hosts this page, can see that you visited it. Nothing can be reported from this page.</p>
+<section id="address">
+<h2>The reporting site's address</h2>
+<p>Type it into Tor Browser: <code>TODO-OPERATOR-ONION-ADDRESS</code></p>
+<p>Verification words: <code>TODO-OPERATOR-VERIFICATION-WORDS</code></p>
+<p>QR code: TODO-NOT-BUILT-QR-IMAGE</p>
+<p>Signed copy of the address: <a href=".well-known/candor/onion-address.json">statement</a> and <a href=".well-known/candor/onion-address.json.sig">signature</a>.</p>
+</section>
+<section id="gc-01">
+<h2>What the reporting site can and cannot do</h2>
+<p><strong>What the reporting site does.</strong> It hides your internet address from us and from the people who read reports. We don't ask for your name. Our systems keep only the day your report is picked up for the team, not the time. The team sees TODO-NOT-BUILT-DATE-GRANULARITY.</p>
+<p><strong>What it can't do.</strong> It can't see or clean your computer or phone. It can't stop your employer or internet provider from seeing that you used Tor, and when. It can't remove every clue from your files or your words. The steps on this page help with those risks.</p>
+<p><strong>When you use the reporting website:</strong> your report is locked (encrypted) on our server as soon as it arrives. If the intake server is compromised or legally compelled while you use the website (no-JavaScript) version, what you type, and your passphrase when you log in, can be captured.</p>
+<p><strong>Who reads reports:</strong> TODO-NOT-BUILT-WHO-READS-REPORTS</p>
+</section>
+<section id="gc-04">
+<h2>Use the right device</h2>
+<p><strong>Use a personal computer that your employer has never managed.</strong> Don't use a work laptop, work phone, or a shared computer that other people can look at. A computer you own and control is best.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Use a computer that has never been used for work, or start it with Tails (see below). Avoid phones if you can. Phones keep detailed records and your location history. If you must use a phone, use Tor Browser for Android.</p>
+</details>
+</section>
+<section id="gc-05">
+<h2>Work devices are watched</h2>
+<p>Work computers and phones often have security software you can't see. It can record the websites you visit, the files you open or copy, and sometimes your screen. <strong>Using Tor on a work device can itself set off an alert.</strong></p>
+<p>Don't use a work device for anything about this report: not to search, not to write notes, not to copy files. This also applies to a personal phone that has a work profile or a "company portal" app.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Don't try to turn off or get around monitoring software. Trying is often recorded and can draw attention to you. Don't connect your personal phone to a work computer, even to charge it.</p>
+</details>
+</section>
+<section id="gc-06">
+<h2>Use Tor Browser</h2>
+<p>Use <strong>Tor Browser</strong>. Get it only from the Tor Project's official site: <a href="https://www.torproject.org/" rel="noreferrer">torproject.org</a>.</p>
+<p>Other tools don't protect you the same way:</p>
+<ul>
+<li><strong>Private or incognito windows</strong> only stop your own browser from keeping history. Your network and websites still see you.</li>
+<li><strong>A VPN</strong> hides your activity from your local network, but the VPN company can see it and may keep records.</li>
+<li><strong>Other browsers with a "Tor window"</strong> are not the same as Tor Browser.</li>
+<li><strong>On iPhone or iPad</strong>, the only choice is Onion Browser, which gives weaker protection. Use a computer or an Android phone if you can.</li>
+</ul>
+<details>
+<summary>Higher risk</summary>
+<p>Check the download's signature, following the steps on torproject.org. Keep Tor Browser up to date. Don't add extensions or change advanced settings. That makes your browser stand out.</p>
+</details>
+</section>
+<section id="gc-07">
+<h2>Set Tor Browser to "Safest"</h2>
+<p>Click the <strong>shield</strong> icon, then <strong>Settings</strong>, and choose <strong>Safest</strong>. This turns off JavaScript, which blocks many attacks. The reporting site works fully at Safest.</p>
+<p>If you see a yellow box saying "JavaScript is on", change the setting and reload the page.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Check the setting before each visit. When you finish, choose New Identity from the Tor Browser menu, then close Tor Browser.</p>
+</details>
+</section>
+<section id="gc-08">
+<h2>Tails: a safer system for high-risk reporting</h2>
+<p>If you are at higher risk, consider Tails.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Tails is a free system you start from a USB stick. It sends all internet traffic through Tor and forgets everything when you shut down, so it leaves almost no traces on the computer. Get it from <a href="https://tails.net/" rel="noreferrer">tails.net</a> on a device you trust, and follow its install and check steps. If you can, use a new USB stick you bought with cash. Tails includes a screen reader (Orca) and a screen magnifier.</p>
+</details>
+</section>
+<section id="gc-09">
+<h2>Your network can see that you use Tor</h2>
+<p>The people who run your network can see <strong>that</strong> you use Tor, but not <strong>which</strong> sites you visit. At home, that is your internet provider. At work or school, it is your employer, and very few people there may use Tor.</p>
+<p><em>Real case:</em> A student who used Tor on his university's Wi-Fi was found because he was one of very few Tor users on that network at that time.</p>
+<p><strong>Never use a work or school network</strong>, including work Wi-Fi, office guest Wi-Fi, or a work VPN.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Use a network that isn't linked to you, or use a bridge (see below). Don't use the same network every time.</p>
+</details>
+</section>
+<section id="gc-10">
+<h2>Bridges hide that you use Tor</h2>
+<p>A <strong>bridge</strong> is a less visible way into the Tor network. It makes it harder for your network to tell that you use Tor. In Tor Browser, go to <strong>Settings, Connection, Bridges</strong> and choose a built-in bridge. <strong>WebTunnel</strong> looks like ordinary web browsing. <strong>obfs4</strong> and <strong>Snowflake</strong> are other choices. A bridge does <strong>not</strong> make a work device safe.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Built-in bridges are publicly listed and can be recognized. Use Request a bridge in Tor Browser to get a less-known one. Don't request bridges from an email or chat account linked to you.</p>
+</details>
+</section>
+<section id="gc-11">
+<h2>If Tor is blocked</h2>
+<p>If Tor Browser can't connect, your country or network may be blocking Tor. Use Tor Browser's <strong>Connection Assist</strong>. It suggests a bridge that works where you are.</p>
+<p>If the reporting site is down, <strong>don't use another "anonymous" address you find elsewhere.</strong> We never offer an anonymous version of it outside Tor. Check the address again later at TODO-OPERATOR-INFO-SITE-ADDRESS.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Where using Tor is dangerous, think about your personal safety before you try. A digital-safety group you trust can help.</p>
+</details>
+</section>
+<!-- GC-38 app text, GC-44 and the app download link are left out: the Candor Source App is
+     not built (RM-8, ADR-049). Do not offer an app that does not exist. -->
+<section id="gc-38">
+<h2>Website</h2>
+<p><strong>The website</strong> needs nothing installed. But our server encrypts your report after it arrives. If the intake server is compromised or legally compelled while you use the website (no-JavaScript) version, what you type, and your passphrase when you log in, can be captured. There is no Candor app to download yet.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Tor's connection encryption does not yet resist future quantum computers, so someone who records internet traffic today might later read what was typed into the website.</p>
+</details>
+</section>
+<section id="gc-41">
+<h2>If you only have a phone</h2>
+<p>If a phone is your only device, use Tor Browser for Android on a phone your employer has never managed and that has no work profile. On iPhone, only Onion Browser is available, and it protects you less. Phones keep location history and often back up photos and notes to the cloud; turn that off for anything about your report. Don't use keyboard apps with online prediction or voice typing. If you can borrow or buy a cheap computer and use Tails, that is safer.</p>
+<details>
+<summary>Higher risk</summary>
+<p>Leave the phone you normally carry at home when you report, and never use a phone that your employer pays for or manages.</p>
+</details>
+</section>
+<section id="external">
+<h2>Other places you can report to</h2>
+<p>TODO-OPERATOR-EXTERNAL-CHANNELS-CHECKED-BY-COUNSEL</p>
+</section>
+</main>
+</body>
+</html>

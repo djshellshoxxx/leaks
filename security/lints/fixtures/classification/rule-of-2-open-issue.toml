@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# High privilege, untrusted input and linked C without a recorded issue.
+expect = ["R2003"]
+messages = ['no open_issue']
+extends = "good.toml"
+
+[[replace]]
+file = "security/rule-of-2.toml"
+old = '''
+evidence = "fixture"
+'''
+new = '''
+evidence = "fixture"
+c_or_asm_linked = ["blake3"]
+'''

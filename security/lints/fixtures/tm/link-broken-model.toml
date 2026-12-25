@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A linked model that fails its own checks.
+expect = ["TL003"]
+messages = ["fails its own checks"]
+extends = "good.toml"
+pr_body = '''
+Threat-Model: security/threat-model/features/demo.md
+'''
+changed = ["crates/candor-x/src/lib.rs"]
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+ST-004.'''
+new = '''
+Later.'''

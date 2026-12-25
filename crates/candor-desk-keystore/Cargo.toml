@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-desk-keystore"
+version = "0.1.0"
+description = "Candor Desk keystore core (C-15): sealed key records, authenticator slots, unlock/lock state machine, custody flag, Linux process hardening"
+license = "AGPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The only source of cryptography (CONTRIBUTING, 27 §12): records, hashes, key types, CSPRNG.
+candor-core = { path = "../candor-core", version = "=0.1.0" }
+zeroize = { version = "=1.8.2", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Safe wrappers only: prctl(PR_SET_DUMPABLE), setrlimit, mlockall, CLOCK_BOOTTIME.
+rustix = { version = "=1.1.2", default-features = false, features = ["std", "mm", "process", "time"] }
+
+[dev-dependencies]
+proptest = { version = "=1.11.0", default-features = false, features = ["std"] }

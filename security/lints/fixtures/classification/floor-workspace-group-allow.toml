@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A lint group is allowed for the workspace.
+expect = ["LW005"]
+messages = ['[workspace.lints] allows clippy::style']
+extends = "good.toml"
+
+[[replace]]
+file = "Cargo.toml"
+old = '''
+panic = "deny"
+'''
+new = '''
+panic = "deny"
+style = { level = "allow", priority = 1 }
+'''

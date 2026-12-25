@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Proof / verification TCB (SL-R-004; IMP-RM1-017; IMPL-00 §4).
+# For each cryptographic dependency: what is formally verified, what is only
+# modelled, what is admitted (trusted without proof), and the per-arch fallbacks.
+# Status: engineering draft from upstream READMEs and source at the locked
+# versions. Not signed off by a Crypto Reviewer (role unstaffed). "admitted" is
+# the default; a "verified" entry needs a named upstream proof and its scope.
+# Symbolic protocol models exist in protocol/ (ST-030 still open). They assume ideal
+# primitives and model no dependency's code, so "modelled" below stays "none".
+# Older versions of getrandom, rand_chacha and rand_core are in Cargo.lock for
+# test-only dependencies and are not in the normal x86_64 Linux build graph.
+
+schema = 1
+
+[candor]
+protocol_model = "partial: ProVerif 2.05 symbolic models in protocol/ (v1, AI-assisted, no external review, not in CI). ST-030 open: findings R2, R3, R5, D2 and the 04 §22.1 lemmas not covered, see protocol/README.md"
+ci_arches_tested = ["x86_64 (native)"]
+ci_arches_missing = ["aarch64 native", "x86_64-v3 matrix", "forced-portable"]
+
+[[dep]]
+name = "curve25519-dalek"
+version = "5.0.0"
+used_for = "Ed25519 and X25519 arithmetic"
+verified = "none in the configuration Candor builds. Upstream states that the optional fiat backend uses Fiat Crypto field arithmetic, and that Verus proofs cover functions of version 4.1.3, not this version."
+modelled = "none"
+admitted = "serial and SIMD backends; scalar and point operations; unsafe in SIMD code"
+arch_fallbacks = "x86_64 may select AVX2/AVX-512 SIMD at run time; other arches use the serial backend. Candor sets no backend override."
+
+[[dep]]
+name = "ed25519-dalek"
+version = "3.0.0"
+used_for = "log, roster and relay signatures (verify_strict)"
+verified = "none"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "inherits curve25519-dalek"
+
+[[dep]]
+name = "x-wing"
+version = "0.1.0"
+used_for = "hybrid KEM of CANDOR-STD-1"
+verified = "none (upstream: never independently audited)"
+modelled = "none"
+admitted = "whole crate; known-answer tests in crates/candor-core/tests/kat.rs"
+arch_fallbacks = "inherits ml-kem, x25519-dalek, sha3"
+
+[[dep]]
+name = "ml-kem"
+version = "0.3.2"
+used_for = "post-quantum half of X-Wing"
+verified = "none (upstream: never independently audited)"
+modelled = "none"
+admitted = "whole crate; known-answer and Wycheproof encapsulation-key tests"
+arch_fallbacks = "portable Rust"
+
+[[dep]]
+name = "ml-dsa"
+version = "0.1.1"
+used_for = "witness cosignature verification (crates/candor-sealer/src/server/kd.rs)"
+verified = "none (upstream: never independently audited)"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "portable Rust"
+
+[[dep]]
+name = "hpke"
+version = "0.14.1"
+used_for = "HPKE base mode (RFC 9180)"
+verified = "none (upstream: no paid audit known to its authors)"
+modelled = "none"
+admitted = "whole crate; RFC 9180 and HPKE-PQ vectors in crates/candor-core/tests/kat.rs"
+arch_fallbacks = "none of its own"
+
+[[dep]]
+name = "chacha20poly1305"
+version = "0.11.0"
+used_for = "AEAD (also XChaCha20-Poly1305 in candor-ekv)"
+verified = "none"
+modelled = "none"
+admitted = "chacha20 and poly1305 SIMD backends contain unsafe"
+arch_fallbacks = "x86/x86_64 AVX2/SSE2 and aarch64 NEON selected by cpufeatures, else portable"
+
+[[dep]]
+name = "sha2"
+version = "0.10.9 and 0.11.0"
+used_for = "hashing, HKDF, HMAC; candor-support also calls it directly, not through candor-core"
+verified = "none"
+modelled = "none"
+admitted = "hardware backends (SHA-NI, ARMv8) use unsafe intrinsics"
+arch_fallbacks = "run-time CPU feature detection, else portable"
+
+[[dep]]
+name = "sha3"
+version = "0.11.0 and 0.12.0"
+used_for = "X-Wing and ML-KEM hashing (via keccak)"
+verified = "none"
+modelled = "none"
+admitted = "keccak aarch64 assembly path"
+arch_fallbacks = "portable Rust on x86_64"
+
+[[dep]]
+name = "blake3"
+version = "1.8.2"
+used_for = "evidence digests (crates/candor-core/src/hash.rs); not a key-derivation primitive"
+verified = "none"
+modelled = "none"
+admitted = "C and assembly SIMD compiled by cc at build time"
+arch_fallbacks = "x86_64 SSE2/SSE4.1/AVX2/AVX-512 assembly, aarch64 NEON C, else portable Rust"
+
+[[dep]]
+name = "argon2"
+version = "0.6.0"
+used_for = "source passphrase KDF"
+verified = "none"
+modelled = "none"
+admitted = "whole crate incl. x86 SIMD unsafe; RFC 9106 vector in crates/candor-core/src/passphrase.rs"
+arch_fallbacks = "x86/x86_64 AVX2 if detected, else portable"
+
+[[dep]]
+name = "hkdf"
+version = "0.13.0"
+used_for = "key derivation"
+verified = "none"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "inherits sha2"
+
+[[dep]]
+name = "hmac"
+version = "0.13.0"
+used_for = "MACs and tokens; candor-support also calls it directly for value hashes, not through candor-core"
+verified = "none"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "inherits sha2"
+
+[[dep]]
+name = "subtle"
+version = "2.6.1"
+used_for = "constant-time comparison"
+verified = "none; constant-time behaviour depends on the compiler"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "portable; timing checked statistically in crates/candor-core/tests/ct_timing.rs"
+
+[[dep]]
+name = "zeroize"
+version = "1.8.2"
+used_for = "secret clearing"
+verified = "none"
+modelled = "none"
+admitted = "volatile writes; does not cover copies made by moves or reallocation"
+arch_fallbacks = "portable"
+
+[[dep]]
+name = "getrandom"
+version = "0.4.3 and 0.3.4"
+used_for = "OS randomness"
+verified = "none"
+modelled = "none"
+admitted = "kernel getrandom(2) and the Linux RNG"
+arch_fallbacks = "per-OS backend; only Linux is a target"
+
+[[dep]]
+name = "rand_chacha"
+version = "0.10.0 and 0.9.0"
+used_for = "deterministic expansion for dummy recipient slots (crates/candor-core/src/slots.rs) and test RNG"
+verified = "none"
+modelled = "none"
+admitted = "whole crate"
+arch_fallbacks = "inherits chacha20"
+
+[[dep]]
+name = "x25519-dalek"
+version = "3.0.0"
+used_for = "classical half of X-Wing (inside hpke)"
+verified = "none"
+modelled = "none"
+admitted = "whole crate; Wycheproof X25519 vectors"
+arch_fallbacks = "inherits curve25519-dalek"
+
+[[dep]]
+name = "rand_core"
+version = "0.10.1 and 0.9.5"
+used_for = "RNG traits"
+verified = "none"
+modelled = "none"
+admitted = "trait definitions"
+arch_fallbacks = "portable"

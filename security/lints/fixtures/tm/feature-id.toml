@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Feature-Id differs from the file name.
+expect = ["TM001"]
+messages = ["Feature-Id must equal"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+Feature-Id: demo'''
+new = '''
+Feature-Id: other'''

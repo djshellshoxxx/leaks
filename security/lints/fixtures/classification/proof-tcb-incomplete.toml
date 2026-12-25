@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A proof-tcb entry with a field left out.
+expect = ["PT001"]
+messages = ['incomplete proof-tcb entry']
+extends = "good.toml"
+
+[[replace]]
+file = "security/proof-tcb.toml"
+old = '''
+admitted = "all"
+'''
+new = '''
+'''

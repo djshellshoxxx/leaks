@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Data flow without a Mermaid block.
+expect = ["TM003"]
+messages = ["needs a Mermaid diagram"]
+extends = "good.toml"
+
+[[replace]]
+file = "security/threat-model/features/demo.md"
+old = '''
+```mermaid'''
+new = '''
+```text'''
