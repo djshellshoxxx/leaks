@@ -40,6 +40,9 @@ criteria = "safe-to-deploy"
 [policy.candor-ekv]
 criteria = "safe-to-deploy"
 
+[policy.candor-health]
+criteria = "safe-to-deploy"
+
 [policy.candor-i18n-lint]
 criteria = "safe-to-deploy"
 

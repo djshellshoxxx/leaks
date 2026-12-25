@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "candor-health"
+version = "0.1.0"
+description = "Candor health agent and collector library (C-25, 32 §5): closed result schema, strict collector, bands, jittered scheduler, fail-closed actions, local checks"
+license = "AGPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Start-up KATs (CRYPTO-034) and SHA-256.
+candor-core = { path = "../candor-core", version = "=0.1.0" }
+# Closed code enums (host role, health status, logging check codes) and day stamps.
+candor-log = { path = "../candor-log", version = "=0.1.0" }
+# Race-free, size-capped reader for host configuration and /proc files.
+candor-safe-read = { path = "../candor-safe-read", version = "=0.1.0" }
+serde = { version = "=1.0.228", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.149", default-features = false, features = ["std"] }
+# Scheduler jitter only (approved RNG source).
+getrandom = { version = "=0.4.3", default-features = false }
+# statvfs, statat, getuid without unsafe.
+rustix = { version = "=1.1.2", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+# Parity test for the check names until candor-support consumes these types.
+candor-support = { path = "../candor-support", version = "=0.1.0" }
+tempfile = { version = "=3.23.0", default-features = false }
+
+[lints]
+workspace = true

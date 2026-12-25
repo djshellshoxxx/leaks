@@ -49,6 +49,12 @@ process = true
 source = "06 §5 L3 'Notification (C-23)'; §6 service"
 
 [[crate]]
+name = "candor-health"
+layer = "L3"
+process = true
+source = "07 §3 candor-health (C-25 agent and collector); layer is judgement, not in the §5 diagram"
+
+[[crate]]
 name = "candor-core"
 layer = "L4"
 process = false
