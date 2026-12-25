@@ -74,11 +74,17 @@ The check is deliberately strict and refuses anything outside a small subset:
 - CSS: `font-family`, `line-height`, `max-width`, `padding` and `border` with small values. No
   quotes, `url()` or `@` rules.
 - Files: text files, PNG images and the statement's signature.
-- Before publishing: every page has the same `Onion-Location`, and every onion address shown is
-  listed as active or standby in `onion-address.json`.
+- Template: no onion or e-mail address anywhere.
+- Before publishing: every page has the same `Onion-Location`, and every onion address in any
+  text file (pages with their comments and alt text, `style.css`, `security.txt` and any other
+  `.txt`, `.json` or `.css` file) is listed as active or standby in `onion-address.json`. The
+  statement and its signature are not searched. There is no exception for the project VDP
+  contact in `security.txt`: give an `https` or `mailto` URI for it, not an onion one. Write each
+  address in one piece; a `<br>` in the middle of it is reported.
 
 The check reads files only. It does not render the page, so look at the first screen yourself
 at 320 by 568 pixels: the work-device warning must be there, and the allowed `padding`, `border`
 and `line-height` values can still push part of it off. It does not judge what the rest of the
-page or an image says, so read that for anything that contradicts the warning. It does not test
-your server's headers or logs, or the statement's signature.
+page or an image says, so read that for anything that contradicts the warning. It does not
+decode JSON or URL escapes, or read addresses inside images. It does not test your server's
+headers or logs, or the statement's signature.

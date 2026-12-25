@@ -273,6 +273,44 @@ class Site(unittest.TestCase):
                 self.assert_rejected("index.html", "</main>", new + "</main>",
                                      "not in the address statement")
 
+    def test_addresses_in_every_text_file_are_checked(self):
+        """Not only pages: a linked text file or security.txt shows its address just as well."""
+        self.publishable()
+        a = "z" * 56
+        for rel, text in (("address.txt", f"http://{a}.onion/"),
+                          ("address.txt", f"{a.upper()}.ONION"),
+                          ("address.txt", f"{a}\n.onion"),
+                          ("other.json", json.dumps({"address": f"{a}.onion"})),
+                          ("extra.css", f"/* {a}.onion */"),
+                          ("style.css", f"/* {a}.onion */"),
+                          (".well-known/security.txt", f"Contact: http://{a}.onion/report\n")):
+            with self.subTest(rel=rel, text=text):
+                path = self.site / rel
+                original = path.read_text() if path.exists() else None
+                path.write_text((original or "") + "\n" + text)
+                self.assertIn(f"{rel}: ", "\n".join(e for e in c37_check.check(self.site)
+                                                   if "not in the address statement" in e))
+                path.write_text(original) if original is not None else path.unlink()
+        (self.site / ".well-known" / "security.txt").write_text(
+            f"Contact: http://{ONION}/report\nContact: http://{STANDBY}/report\n")
+        self.assertEqual(c37_check.check(self.site), [])
+
+    def test_template_refuses_an_address_however_it_is_written(self):
+        a = "z" * 56
+        cases = [f"{a}<br>.onion", f"{a}<!---->.onion", f"{a}<em>.</em>onion",
+                 f'{a}<img src="x.png" alt="">.onion', f'<img src="x.png" alt="{a}">.onion',
+                 f"{a.upper()}.ONION", "a@evil<br>.com", "tips@<!---->evil.com",
+                 'tips@<img src="x.png" alt="evil">.com']
+        original = (self.site / "index.html").read_text()
+        for new in cases:
+            with self.subTest(new=new):
+                self.edit("index.html", "</main>", f"<p>{new}</p></main>")
+                self.assertIn("onion or e-mail address",
+                              "\n".join(c37_check.check(self.site, template=True)))
+                (self.site / "index.html").write_text(original)
+        (self.site / "address.txt").write_text(f"{a.upper()}.ONION")
+        self.assertIn("onion or e-mail address", "\n".join(c37_check.check(self.site, template=True)))
+
     def test_listed_address_split_by_an_element_passes(self):
         self.publishable()
         for new in (f'<p>Address<img src="x.png" alt="QR code">{ONION}</p>',
@@ -300,7 +338,7 @@ class Site(unittest.TestCase):
 
     def test_placeholder_in_any_form(self):
         self.publishable()
-        for new in ("todo-operator-status-text", "todo", "T&#79;DO", "&#84;ODO"):
+        for new in ("todo-operator-status-text", "todo", "T&#79;DO", "&#84;ODO", "T<br>ODO"):
             with self.subTest(new=new):
                 self.assert_rejected("outage.html", "Status: filled", f"Status: {new}")
 
