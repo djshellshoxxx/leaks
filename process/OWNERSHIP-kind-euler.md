@@ -24,9 +24,9 @@ human review, not an external audit, and it clears no gate.
 | supply-chain checks | `tools/supply/`, `docs/REPRODUCIBILITY.md` | T1 | RM0-05, RM0-17, RM0-19, RM0-20, RM7 R25 (comparison tool and status only) |
 | architecture lints | `tools/arch/` | T1 | RM0-09 (crate layering), ST-007, ST-008 |
 | QA and operator docs | `qa/`, `docs/operator/` | T1 / docs | RM6 S6 (test plan), C-37 site template and check, runbooks |
-| health agent library | `crates/candor-health` | T1 | RM5-11, RM2-17, RM2-24 (claimed 2026-12-25, being built) |
-| HTTP hostile-request harness | `tools/load/` | T2 | RM2-09, ST-075, ST-101 (claimed 2026-12-25, being built) |
-| reference external watcher | `tools/watcher/` | T2 | ST-155, CE F33 (claimed 2026-12-25, being built) |
+| health agent library | `crates/candor-health` | T1 | RM5-11, RM2-17, RM2-24 (claimed and built 2026-12-25) |
+| HTTP hostile-request harness | `tools/load/` | T2 | RM2-09, ST-075, ST-101 (claimed and built 2026-12-25) |
+| reference external watcher | `tools/watcher/` | T2 | ST-155, CE F33 (claimed and built 2026-12-25) |
 
 Round two ran out of agent quota before its last fixes were re-tested. The supply-unit fix and a
 follow-up fix to the C-37 first-warning rule were finished or checked in the coordinating
@@ -42,6 +42,7 @@ Nothing here is connected to CI, the Makefile or a running service. `.github/`, 
 - the lints under `security/lints/` and `tools/release/`, each with its `--self-test` or unit tests
 - the generator drift check in `crates/candor-limits`
 - the checks under `tools/supply/`, `tools/arch/` and `qa/`
+- `crates/candor-health` (a library: no binary, transport or service), `tools/load/`, `tools/watcher/`
 
 ## Open findings
 
@@ -50,6 +51,10 @@ Nothing here is connected to CI, the Makefile or a running service. `.github/`, 
 - `security/lints/rustscan.py` mis-reads the literal `'\''`, which can hide following code from the
   RNG lint until the next double quote.
 - `tools/arch/rng_lint.py` is a name heuristic; `arch_lint.py` covers the path-dependency gap.
+- `candor-health`: transport, action sink and onion probe are traits; most 32 §5.2 checks have no
+  implementation and report `CHECK_UNAVAILABLE`, which stops the source web by design. A forward
+  clock jump can release a daily band early. `candor-support` still holds its own copy of the check ids.
+- `tools/watcher/`: does not see removed or reworded banners and warnings; never run against Tor.
 - C-37 check: allowed CSS values can still make the warning hard to read; it does not render.
 
 ## Waiting on other owners
@@ -61,4 +66,5 @@ Nothing here is connected to CI, the Makefile or a running service. `.github/`, 
 | Public HMAC and a support wrap context in `candor-core` | `candor-core` |
 | Adapters from `candor-backup` to the erasure log of `candor-ekv` | `candor-ekv` |
 | `candor-intake-web` to set `default-features = false` on `candor-intake-store` | `candor-intake-web` |
+| Re-export the `candor-health` check types instead of a copy | `candor-support` |
 | `candor-support` to consume `candor-check` / `candor-platform` rule codes | those crates (not built yet) |

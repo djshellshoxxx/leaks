@@ -34,13 +34,13 @@ impl Check for DiskFree {
 }
 
 /// `f_bavail`, not `f_bfree`: the services cannot use root's reserve.
-fn band_of(s: &rustix::fs::StatVfs) -> Outcome {
+fn band_of(s: &rustix::fs::StatVfs) -> Outcome { // safefs-lint: allow(type name only, no file access)
     bands::disk_free(s.f_bavail, s.f_blocks)
 }
 
 #[cfg(test)]
 mod tests {
-    use rustix::fs::{StatVfs, StatVfsMountFlags};
+    use rustix::fs::{StatVfs, StatVfsMountFlags}; // safefs-lint: allow(test builds a statvfs value, no file access)
 
     use super::*;
 
