@@ -52,8 +52,11 @@ check that judges it.
 Limits of the text checks: an `allow` on a single function or statement passes
 and is left to review. Macro expansion (also a renamed `include!`, or a
 user-defined attribute named `test`), `include!` and `#[path]` are not followed,
-and a crate whose production code uses either of the last two gets no exemption
-for `#[cfg(test)] mod name;` files or for the files below a `#![cfg(test)]` file.
+and a crate whose production code uses either of the last two, or `mod name;`
+inside a block, gets no exemption for `#[cfg(test)] mod name;` files or for the
+files below a `#![cfg(test)]` file. A directory that holds a Cargo target is not
+exempt either. `tests/`, `benches/`, `fuzz/` and `examples/` count as production
+in a crate whose manifest names a target there.
 
 Code counts as test code only under `#![cfg(test)]` at the head of a file, or
 under `cfg(test)`, `cfg(all(test, ..))`, `test` or `tokio::test` on an item. A

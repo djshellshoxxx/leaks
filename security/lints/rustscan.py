@@ -96,7 +96,6 @@ CLOSERS = {"(": ")", "[": "]", "{": "}"}
 AUTO_TARGET_RE = re.compile(r"(?:\A|/)src/(?:lib|main|bin/[^/]+(?:/main)?)\.rs\Z")
 # Pulls a file in under a name this reader cannot resolve.
 REDIRECT_RE = re.compile(r"\binclude\s*!|#!?\s*\[\s*(?:r#)?(?:cfg_attr\b[^\]]*\b)?path\s*=")
-INLINE_MOD_RE = re.compile(r"\bmod\s+(?:r#)?(\w+)\s*\{")
 # Rust whitespace that Python's `\s` does not match.
 MARKS = str.maketrans("\u200e\u200f", "  ")
 
@@ -234,8 +233,10 @@ def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = 
 
     A file that production code also declares is not test-only, nor, through a
     declaration, is a target Cargo finds by itself or one of `roots` (targets a
-    manifest names). While production code uses `#[path]` or `include!`, only
-    the files that are test code from top to bottom are."""
+    manifest names). No directory that holds such a target is a test directory:
+    the target's modules lie there too. While production code uses `#[path]`,
+    `include!` or `mod name;` inside a block, only the files that are test code
+    from top to bottom are."""
     whole: set[str] = set()
     trees: set[str] = set()  # directories below a whole-test file
     declared: set[tuple[str, str]] = set()
@@ -252,8 +253,8 @@ def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = 
     reached: set[str] = set()  # declared by production code from outside the test tree
     while True:
         named = whole | ({exact for exact, _ in declared} - roots)
-        below = tuple(trees | {tree for _, tree in declared})
-        tests = {p for p in sources if p in named or (p.startswith(below) and p not in roots)} - reached
+        below = tuple(t for t in trees | {tree for _, tree in declared} if not any(r.startswith(t) for r in roots))
+        tests = {p for p in sources if p in named or p.startswith(below)} - reached
         shipped: set[tuple[str, str]] = set()
         redirected = False
         for path, code in sources.items():
@@ -264,13 +265,15 @@ def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = 
             for a, b in regions:
                 live[a:b] = " " * (b - a)
             live_code = "".join(live)
-            redirected = redirected or REDIRECT_RE.search(live_code) is not None
-            # An inline module takes the directory of a test module of that name.
-            names = MOD_DECL_RE.findall(live_code) + [
-                m.group(1) for m in INLINE_MOD_RE.finditer(live_code) if not _nested(live_code, m.start())
-            ]
+            declarations = list(MOD_DECL_RE.finditer(live_code))
+            # Inside a block the directory is not the file's own, so it counts as a redirect.
+            redirected = (
+                redirected
+                or REDIRECT_RE.search(live_code) is not None
+                or any(_nested(live_code, m.start()) for m in declarations)
+            )
             # A crate root may sit anywhere, so try both places a child can be.
-            for name in names:
+            for name in (m.group(1) for m in declarations):
                 for base in (posixpath.dirname(path), path.removesuffix(".rs")):
                     shipped.add(_module_target(base, name))
         if redirected:
