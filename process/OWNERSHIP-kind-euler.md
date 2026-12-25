@@ -55,6 +55,11 @@ Nothing here is connected to CI, the Makefile or a running service. `.github/`, 
   implementation and report `CHECK_UNAVAILABLE`, which stops the source web by design. A forward
   clock jump can release a daily band early. `candor-support` still holds its own copy of the check ids.
 - `tools/watcher/`: does not see removed or reworded banners and warnings; never run against Tor.
+- `candor-health` needs a spec decision: one `keys.availability` FAIL code covers 34 F5 rows that
+  differ. The agent takes the strictest one (refuses new envelopes), although for F5b, F5c and F5d
+  34 says intake continues.
+- `tools/load/`: a server that shuts down both directions but keeps the socket looks closed.
+- The last repairs to `candor-health`, `tools/load/` and `tools/watcher/` had no separate re-test.
 - C-37 check: allowed CSS values can still make the warning hard to read; it does not render.
 
 ## Waiting on other owners
