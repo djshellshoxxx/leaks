@@ -157,6 +157,18 @@ high_privilege = true
 evidence = "crates/candor-log/src/chain.rs; the writer holds the checkpoint signing key"
 
 [[component]]
+id = "C-25"
+name = "Health agent and collector"
+crates = ["candor-health"]
+status = "library; no daemon binary, unit or sandbox"
+untrusted_input = true
+memory_unsafe = false
+high_privilege = true
+evidence = "crates/candor-health/src/collector.rs (parses agent bodies), local/ (reads /proc tables and torrc), policy.rs (stops services, powers the intake off through ActionSink). Counted high privilege, the stricter reading: 32 §5.1 gives the agent its own user, but no unit or sandbox exists; it holds no keys"
+c_or_asm_linked = ["blake3 (linked through candor-core; only the self-test calls it, over a fixed input)"]
+open_issue = "Links BLAKE3 C/assembly in a component counted high privilege. No call path to BLAKE3 over outside bytes is known; it was not traced or checked on a binary. Sandbox the agent and collector, enable the blake3 pure feature or get a Security Lead decision."
+
+[[component]]
 id = "deploy-check"
 name = "Host configuration reader"
 crates = ["candor-safe-read"]
