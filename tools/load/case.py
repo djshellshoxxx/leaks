@@ -35,7 +35,11 @@ class Env:
         return self.target.connect(max(0.1, min(self.limits.response, self.budget.remaining())))
 
     def exchange(self, steps, deadline):
-        return wire.exchange(self.target, self.budget, steps, deadline)
+        return wire.exchange(self.target, self.budget, steps, deadline, self.limits.margin)
+
+    def drive(self, sock, steps, deadline):
+        """`wire.drive` on a socket the case opened itself."""
+        return wire.drive(sock, self.budget, steps, deadline, self.limits.margin)
 
 
 @dataclass(frozen=True)

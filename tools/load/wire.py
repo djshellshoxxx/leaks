@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Send scripted bytes on one connection and record what comes back. The write side
-is never half-closed, so a close seen here is the server's own decision."""
+is never half-closed, so a close seen here is the server's own decision. End of
+stream alone is not a close: a server that only shuts down its write side still
+holds the connection (`still_open`)."""
 import collections
 import re
+import select
 import selectors
 import time
 from dataclasses import dataclass
 
 from budget import MAX_RESPONSE, BudgetExceeded
 
+PROBES = 20  # bytes sent, at most about this many, while waiting for a full close
 STATUS_RE = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?")
 
 
@@ -22,9 +26,10 @@ class Step:
 @dataclass(frozen=True)
 class Result:
     data: bytes
-    closed: bool  # the server closed (end of stream or reset)
-    elapsed: float
+    closed: bool  # the server closed the connection, both directions
+    elapsed: float  # up to the end of stream (or the deadline)
     overflow: bool  # more than MAX_RESPONSE bytes came back
+    eof: bool = False  # end of stream or reset was seen
 
 
 @dataclass(frozen=True)
@@ -69,19 +74,51 @@ def parse_responses(data):
     return out, data[pos:]
 
 
-def drive(sock, budget, steps, deadline):
-    """Run `steps` on a connected socket until the server closes or `deadline` seconds pass."""
+def still_open(socks, budget, seconds):
+    """For sockets at end of stream: those the server has not closed completely after
+    `seconds`. A full close shows as a hangup. Over TCP it looks like a write-side
+    shutdown until something is sent, so a byte goes out now and then."""
+    clipped = budget.remaining() < seconds
+    end = time.monotonic() + min(seconds, budget.remaining())
+    waiting = {sock.fileno(): sock for sock in socks}
+    poller = select.poll()
+    for fd, sock in waiting.items():
+        sock.setblocking(False)
+        poller.register(fd, 0)  # hangup and error are always reported
+    pause = 0
+    while True:
+        for fd, _ in poller.poll(pause * 1000):
+            poller.unregister(fd)
+            del waiting[fd]
+        left = end - time.monotonic()
+        if not waiting or left <= 0:
+            break
+        for sock in waiting.values():
+            budget.add_sent(1)
+            try:
+                sock.send(b"x")
+            except OSError:
+                pass  # not proof of a close: only the hangup is
+        pause = min(seconds / PROBES, left)
+    if waiting and clipped:
+        raise BudgetExceeded("run time bound reached")
+    return list(waiting.values())
+
+
+def drive(sock, budget, steps, deadline, grace):
+    """Run `steps` on a connected socket until the end of stream or `deadline` seconds
+    pass. After the end of stream the server has `grace` seconds to close completely."""
     start = time.monotonic()
     clipped = budget.remaining() < deadline
     end = start + min(deadline, budget.remaining())
     queue = collections.deque(steps)
     pending, due, broken = b"", None, False
     data = bytearray()
-    closed = overflow = False
+    eof = overflow = False
     sock.setblocking(False)
     with selectors.DefaultSelector() as selector:
         selector.register(sock, selectors.EVENT_READ)
-        while not (closed or overflow):
+        while not (eof or overflow):
             now = time.monotonic()
             if now >= end:
                 break
@@ -101,10 +138,10 @@ def drive(sock, budget, steps, deadline):
                         chunk = sock.recv(65536)
                     except BlockingIOError:
                         chunk = None
-                    except OSError:  # reset: closed by the server
+                    except OSError:  # reset
                         chunk = b""
                     if chunk == b"":
-                        closed = True
+                        eof = True
                         break
                     if chunk:
                         budget.add_received(len(chunk))
@@ -117,13 +154,15 @@ def drive(sock, budget, steps, deadline):
                         pass
                     except OSError:  # the server stopped reading: keep listening
                         pending, broken = b"", True
-    if clipped and not (closed or overflow):
+    elapsed = time.monotonic() - start
+    if clipped and not (eof or overflow):
         raise BudgetExceeded("run time bound reached")
-    return Result(bytes(data), closed, time.monotonic() - start, overflow)
+    closed = eof and not still_open([sock], budget, grace)
+    return Result(bytes(data), closed, elapsed, overflow, eof)
 
 
-def exchange(target, budget, steps, deadline):
+def exchange(target, budget, steps, deadline, grace):
     """One new connection, driven and closed."""
     budget.take_connection()
     with target.connect(max(0.1, min(deadline, budget.remaining()))) as sock:
-        return drive(sock, budget, steps, deadline)
+        return drive(sock, budget, steps, deadline, grace)

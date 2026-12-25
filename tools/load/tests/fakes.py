@@ -6,7 +6,8 @@ independent stand-in, not a model of crates/candor-intake-web: passing against i
 shows that a case can pass, nothing about Candor. `Lax` accepts anything, serves
 pipelined requests, keeps connections open and has no limits. The others are
 each wrong in one way: `IgnoresEncoding` and `Inflates` tolerate Content-Encoding,
-`LaxClosing` accepts anything and then closes, `Drops` waits for no slow client.
+`LaxClosing` accepts anything and then closes, `Drops` waits for no slow client,
+`HalfClose` shuts down its write side and never releases the connection.
 `Deny` refuses everything.
 """
 import gzip
@@ -106,6 +107,8 @@ class Base:
 
 class Strict(Base):
     refused_fields = REFUSED_FIELDS
+    unique_fields = UNIQUE
+    unique_cookies = (b"__Host-cs=", b"__Host-cpre=")
 
     def __init__(self, limits, family="unix", capacity=10_000):
         self.limits = limits
@@ -185,10 +188,11 @@ class Strict(Base):
             if not colon or not TOKEN_RE.fullmatch(name) or re.search(rb"[\x00-\x08\x0a-\x1f\x7f]", value):
                 return bad
             name, value = name.lower(), value.strip(b" \t")
-            if name in self.refused_fields or (name in UNIQUE and name in seen):
+            if name in self.refused_fields or (name in self.unique_fields and name in seen):
                 return bad
             seen[name] = value
-        if seen.get(b"host") != HOST.encode() or seen.get(b"cookie", b"").count(b"__Host-cs=") > 1:
+        cookie = seen.get(b"cookie", b"")
+        if seen.get(b"host") != HOST.encode() or any(cookie.count(c) > 1 for c in self.unique_cookies):
             return bad
         length = seen.get(b"content-length")
         if length is None:
@@ -275,6 +279,35 @@ class Drops(Strict):
         conn.settimeout(0.05)  # a silent client is dropped too
         if b"\r\n\r\n" in conn.recv(65536, socket.MSG_PEEK):
             super().serve(conn)
+
+
+class HalfClose(Strict):
+    """Strict, but a connection `keeps` names is never released: only its write side is shut."""
+
+    def __init__(self, limits, family="unix"):
+        self.released = threading.Event()
+        self.answered = set()
+        super().__init__(limits, family)
+
+    def keeps(self, answered):
+        return True
+
+    def _finish(self, conn, data):
+        self.answered.add(conn)
+        super()._finish(conn, data)
+
+    def serve(self, conn):
+        super().serve(conn)
+        if self.keeps(conn in self.answered):
+            try:
+                conn.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass  # shut already
+            self.released.wait()
+
+    def close(self):
+        self.released.set()
+        super().close()
 
 
 class Deny(Base):
