@@ -51,25 +51,38 @@ def lock_packages(path):
     return out
 
 
+def _manifest(path):
+    try:
+        return tomllib.loads(read(path))
+    except tomllib.TOMLDecodeError as e:
+        raise CannotCheck(f"{path}: {e}") from e
+
+
 def first_party(root):
-    """Package names of the manifests at root/crates/* and root/crates/*/fuzz.
+    """(name, version) of the manifests at root/crates/* and root/crates/*/fuzz.
 
     Only these may appear in a lock file without a source; anything else there is a path or
     [patch] crate that no registry check covers.
     """
-    names = set()
+    crates = set()
     for pattern in ("crates/*/Cargo.toml", "crates/*/fuzz/Cargo.toml"):
         for path in sorted(root.glob(pattern)):
-            try:
-                package = tomllib.loads(read(path)).get("package")
-            except tomllib.TOMLDecodeError as e:
-                raise CannotCheck(f"{path}: {e}") from e
+            manifest = _manifest(path)
+            package = manifest.get("package")
             if not (isinstance(package, dict) and isinstance(package.get("name"), str)):
                 raise CannotCheck(f"{path}: no package name")
-            names.add(package["name"])
-    if not names:
+            version = package.get("version", "0.0.0")  # cargo's default
+            if isinstance(version, dict) and version.get("workspace") is True:
+                workspace = manifest.get("workspace")
+                if workspace is None:
+                    workspace = _manifest(root / "Cargo.toml").get("workspace", {})
+                version = workspace.get("package", {}).get("version")
+            if not isinstance(version, str):
+                raise CannotCheck(f"{path}: no package version")
+            crates.add((package["name"], version))
+    if not crates:
         raise CannotCheck(f"{root}: no first-party crates under crates/")
-    return names
+    return crates
 
 
 def run(name, check):

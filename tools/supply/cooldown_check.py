@@ -8,7 +8,8 @@ Offline: publication times come from a file, one line per crate version:
 
 This tool does not fetch or verify those times; the result is only as good as the file.
 A checked package without a time, or from a source other than crates.io, fails.
-A package without a source must be a crate under ROOT/crates; those are counted, not checked.
+A package without a source must be a crate under ROOT/crates, at its manifest's version; those
+are counted, not checked.
 
 Usage: python3 tools/supply/cooldown_check.py --published FILE [--lock Cargo.lock]
            [--base-lock FILE] [--security-fix NAME@VERSION ...] [--now TIME]
@@ -58,7 +59,7 @@ def check(lock, published, now, root, base_lock=None, security_fix=()):
     for p in packages:
         label = f"{p['name']}@{p['version']}"
         if p["source"] is None:
-            if p["name"] in own:
+            if (p["name"], p["version"]) in own:
                 local += 1
             else:
                 violations.append(f"{label}: no source and not a first-party crate; "
