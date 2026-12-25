@@ -63,7 +63,6 @@ ROOT_CARGO_CONFIG = ".cargo/config.toml"
 REMAP_FLAG = "--remap-path-prefix"
 NOT_PRODUCTION_DIRS = ("tests/", "benches/", "fuzz/", "examples/")
 WIDE_ITEM_RE = re.compile(r"\s*(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
-AUTO_TARGET_RE = re.compile(r"build\.rs|src/(lib|main)\.rs|src/bin/[^/]+(/main)?\.rs")
 NATIVE_BUILD_DEPS = {"cc", "cmake", "bindgen", "pkg-config", "vcpkg"}
 
 
@@ -243,7 +242,6 @@ def check_allows(crate: str, sources: dict[str, str], roots: set[str], allow_lis
                 continue
             if re.match(r"#!?\[cfg_attr\((test|all\(test,[^()]*\)),", attr):
                 continue
-            attr = re.sub(r"\br#", "", attr)  # `r#name` means `name`
             if not re.search(r"\b(allow|expect)\(", attr):
                 continue
             named = {RENAMED_LINTS.get(n, n) for n in re.findall(r"[\w:]+", attr)}
@@ -332,9 +330,7 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
             for f, code in stripped.items()
             if f in custom or not f.removeprefix(prefix).startswith(NOT_PRODUCTION_DIRS)
         }
-        # Module files under src/bin/<name>/ are not targets of their own.
-        targets = {f for f in roots if f in custom or AUTO_TARGET_RE.fullmatch(f.removeprefix(prefix))}
-        check_allows(crate, production, targets, crate in allow, findings)
+        check_allows(crate, production, set(custom), crate in allow, findings)
 
         if crate in allow:
             for tool, table in workspace.items():

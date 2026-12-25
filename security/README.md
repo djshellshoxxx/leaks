@@ -38,7 +38,8 @@ unless `--allow-draft` is given. Today every model is a draft.
 they describe, so a later change on either side is noticed.
 
 `test_rustscan.py` checks how `lints/rustscan.py` reads Rust: literals, comments
-and which code is test-only. `tools/arch/rng_lint.py` uses the same reader.
+and which code is test-only. `tools/arch/rng_lint.py` uses the same reader, so
+the file also checks that lint's view of those cases.
 
 Exit status is 0 (clean), 1 (findings) or 2 (could not run). Each lint has
 passing and seeded failing fixtures in `lints/fixtures/`.
@@ -56,9 +57,10 @@ for `#[cfg(test)] mod name;` files or for the files below a `#![cfg(test)]` file
 
 Code counts as test code only under `#![cfg(test)]` at the head of a file, or
 under `cfg(test)`, `cfg(all(test, ..))`, `test` or `tokio::test` on an item. A
-test attribute on a generic parameter, macro argument, field, variant, match arm
-or statement exempts nothing, so it can raise a finding in code that only tests
-compile. A shebang line is skipped only if no comment follows its `#!`.
+test attribute on a generic parameter, argument of a `name!` invocation, field,
+variant, match arm or statement exempts nothing, so it can raise a finding in
+code that only tests compile. A first line starting `#!` is skipped where rustc
+drops it: unless `[` follows, after whitespace and non-doc comments.
 
 ## Changing things
 

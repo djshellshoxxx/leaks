@@ -10,19 +10,72 @@ from __future__ import annotations
 import posixpath
 import re
 
-RUST_TOKEN_RE = re.compile(
-    r"""
-    # rustc drops a first line "#!..." unless it opens an attribute. A comment
-    # after "#!" is left as code rather than guessed at.
-    (?P<shebang>\A\ufeff?\#!(?![\s\u200e\u200f]*(?:\[|/[/*]))[^\n]*)
-  | (?P<line>//[^\n]*)
+# A character of an identifier, lifetime or literal suffix. Outside comments and
+# literals, rustc takes non-ASCII only in identifiers and whitespace.
+IDENT = r"[^\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f\x85\u200e\u200f\u2028\u2029]"
+_TOKEN_RE = re.compile(
+    rf"""
+    (?P<line>//[^\n]*)
   | (?P<block>/\*)
-  | (?P<raw>\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes))
-  | (?P<string>[bc]?"(?:\\.|[^"\\])*")
-  | (?P<char>b?'(?:\\[^\n][^'\n]*|[^'\\\n])')
+    # `r` starts a raw string only at the start of a token.
+  | (?P<raw>(?<!{IDENT})[bc]?r(?P<hashes>\#*)".*?"(?P=hashes){IDENT}*)
+  | (?P<string>[bc]?"(?:\\.|[^"\\])*"{IDENT}*)
+  | (?P<char>b?'(?:\\[^\n][^'\n]*|[^'\\\n])'{IDENT}*)
+    # Lifetimes and raw identifiers: consumed whole, and they stay code.
+  | (?P<code>'(?:r\#)?{IDENT}+|(?<!{IDENT})r\#{IDENT}+)
+    # Rust whitespace that Python's `\s` does not match.
+  | (?P<mark>[\u200e\u200f])
     """,
     re.S | re.X,
 )
+_SHEBANG_RE = re.compile(r"(?P<shebang>.*)", re.S)
+_COMMENT_EDGE_RE = re.compile(r"/\*|\*/")
+# Whitespace and comments that are not doc comments, up to a `/*`.
+_SKIP_RE = re.compile(r"(?:[\t\n\v\f\r \x85\u200e\u200f\u2028\u2029]|//(?!!|/(?!/))[^\n]*)*")
+_PLAIN_BLOCK_RE = re.compile(r"/\*(?!!|\*(?![*/]))")
+
+
+def _comment_end(source: str, pos: int) -> int:
+    """End of the block comment whose `/*` ends at `pos`; comments nest."""
+    depth = 1
+    while depth:
+        edge = _COMMENT_EDGE_RE.search(source, pos)
+        if edge is None:
+            return len(source)
+        depth += 1 if edge.group() == "/*" else -1
+        pos = edge.end()
+    return pos
+
+
+def _shebang_end(source: str) -> int:
+    """End of a first line that rustc drops, else 0. `#!` opens a shebang unless
+    the next token after whitespace and non-doc comments is `[`; an unterminated
+    comment is such a comment."""
+    start = 1 if source.startswith("\ufeff") else 0
+    if not source.startswith("#!", start):
+        return 0
+    pos = _SKIP_RE.match(source, start + 2).end()
+    while _PLAIN_BLOCK_RE.match(source, pos):
+        pos = _SKIP_RE.match(source, _comment_end(source, pos + 2)).end()
+    if source.startswith("[", pos):
+        return 0
+    end = source.find("\n", start)
+    return len(source) if end < 0 else end
+
+
+class _Scanner:
+    """`search(source, pos)` finds the next text to blank: a shebang line, a
+    comment opener, a literal or a direction mark."""
+
+    def search(self, source: str, pos: int = 0) -> re.Match[str] | None:
+        if pos == 0 and (end := _shebang_end(source)):
+            return _SHEBANG_RE.match(source, 0, end)
+        while (m := _TOKEN_RE.search(source, pos)) and m.lastgroup == "code":
+            pos = m.end()
+        return m
+
+
+RUST_TOKEN_RE = _Scanner()
 ATTR_RE = re.compile(r"#\s*(?P<inner>!?)\s*\[")
 # Attribute text with all whitespace removed. `any(test, ...)` is not test-only.
 TEST_ATTR_RE = re.compile(r"^#!?\[(cfg\((test|all\(test[,)].*)\)|test|tokio::test(\(.*\))?)\]$")
@@ -36,6 +89,11 @@ ITEM_RE = re.compile(
     (?:(?:mod|fn|impl|trait|struct|enum|use|const|static|type|extern)\b|union\s+\w|macro_rules\s*!)""",
     re.X,
 )
+# A macro invocation up to its opening delimiter.
+MACRO_RE = re.compile(rf"{IDENT}\s*!\s*(?=[(\[{{])")
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
+# Targets Cargo finds by itself; `_auto_target` adds build scripts.
+AUTO_TARGET_RE = re.compile(r"(?:\A|/)src/(?:lib|main|bin/[^/]+(?:/main)?)\.rs\Z")
 # Pulls a file in under a name this reader cannot resolve.
 REDIRECT_RE = re.compile(r"\binclude\s*!|#!?\s*\[\s*(?:r#)?(?:cfg_attr\b[^\]]*\b)?path\s*=")
 INLINE_MOD_RE = re.compile(r"\bmod\s+(?:r#)?(\w+)\s*\{")
@@ -56,14 +114,7 @@ def strip_rust(source: str) -> str:
         out.append(source[pos : m.start()])
         end = m.end()
         if m.lastgroup == "block":
-            depth = 1
-            while depth:
-                nxt = re.compile(r"/\*|\*/").search(source, end)
-                if nxt is None:
-                    end = len(source)
-                    break
-                depth += 1 if nxt.group() == "/*" else -1
-                end = nxt.end()
+            end = _comment_end(source, end)
         removed = source[m.start() : end]
         out.append('""' if m.lastgroup in ("raw", "string", "char") else " ")
         out.append("\n" * removed.count("\n"))
@@ -84,12 +135,14 @@ def _closing(code: str, start: int, opening: str, closing: str) -> int:
 
 
 def attributes(code: str) -> list[tuple[int, int, bool, str]]:
-    """Every attribute of stripped source: (start, end, is_inner, compact text)."""
+    """Every attribute of stripped source: (start, end, is_inner, compact text).
+    The compact text has no raw-identifier prefixes: `r#name` means `name`."""
     found = []
     pos = 0
     while m := ATTR_RE.search(code, pos):
         end = _closing(code, m.end() - 1, "[", "]")
-        found.append((m.start(), end, bool(m.group("inner")), "".join(code[m.start() : end].split())))
+        text = re.sub(r"\br#", "", code[m.start() : end])
+        found.append((m.start(), end, bool(m.group("inner")), "".join(text.split())))
         pos = end
     return found
 
@@ -118,11 +171,17 @@ def _nested(code: str, at: int) -> bool:
     return any(code.count(a, 0, at) != code.count(b, 0, at) for a, b in ("{}", "()", "[]"))
 
 
+def _macro_arguments(code: str) -> list[tuple[int, int]]:
+    """Spans of the delimited arguments of `name!` invocations."""
+    return [(m.end(), _closing(code, m.end(), code[m.end()], CLOSERS[code[m.end()]])) for m in MACRO_RE.finditer(code)]
+
+
 def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
     """Spans compiled only for tests, and names of out-of-line test modules."""
     regions: list[tuple[int, int]] = []
     modules: list[str] = []
     attrs = attributes(code)
+    arguments = _macro_arguments(code)
     i = 0
     head = 0  # end of the inner attributes that open the file
     while i < len(attrs):
@@ -148,6 +207,9 @@ def test_regions(code: str) -> tuple[list[tuple[int, int]], list[str]]:
         # macro repetition, which may hold whole items.
         if (before := code[:start].rstrip()) and before[-1] not in "{};]" and not before.endswith("$("):
             continue
+        # A macro may discard the attribute and keep the item.
+        if any(a < start < b for a, b in arguments):
+            continue
         item = _item_end(code, end)
         regions.append((start, item))
         # Only a top-level declaration without `path` names a file we can find.
@@ -161,13 +223,19 @@ def _module_target(base: str, name: str) -> tuple[str, str]:
     return f"{base}/{name}.rs", f"{base}/{name}/"
 
 
+def _auto_target(path: str) -> bool:
+    parts = path.split("/")
+    return AUTO_TARGET_RE.search(path) is not None or (parts[-1] == "build.rs" and "src" not in parts)
+
+
 def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = frozenset()) -> set[str]:
     """Files reached only through a `#[cfg(test)] mod name;` declaration, and
     files that are test code from top to bottom.
 
-    A file that production code also declares is not test-only, nor is one of
-    `roots` (files Cargo compiles by itself) through a declaration. While
-    production code uses `#[path]` or `include!`, only the latter files are."""
+    A file that production code also declares is not test-only, nor, through a
+    declaration, is a target Cargo finds by itself or one of `roots` (targets a
+    manifest names). While production code uses `#[path]` or `include!`, only
+    the files that are test code from top to bottom are."""
     whole: set[str] = set()
     trees: set[str] = set()  # directories below a whole-test file
     declared: set[tuple[str, str]] = set()
@@ -180,10 +248,12 @@ def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = 
             whole.add(path)
             trees.add(path.removesuffix(".rs") + "/")
         declared.update(_module_target(base, name) for name in modules)
+    roots = set(roots) | {p for p in sources if _auto_target(p)}
+    reached: set[str] = set()  # declared by production code from outside the test tree
     while True:
         named = whole | ({exact for exact, _ in declared} - roots)
         below = tuple(trees | {tree for _, tree in declared})
-        tests = {p for p in sources if p in named or (p.startswith(below) and p not in roots)}
+        tests = {p for p in sources if p in named or (p.startswith(below) and p not in roots)} - reached
         shipped: set[tuple[str, str]] = set()
         redirected = False
         for path, code in sources.items():
@@ -205,8 +275,10 @@ def test_only_files(sources: dict[str, str], roots: frozenset[str] | set[str] = 
                     shipped.add(_module_target(base, name))
         if redirected:
             shipped |= declared
-        if not declared & shipped and not (redirected and trees):
+        found = (tests - whole) & {exact for exact, _ in shipped}
+        if not found and not declared & shipped and not (redirected and trees):
             return tests
+        reached |= found
         declared -= shipped
         if redirected:
             trees = set()

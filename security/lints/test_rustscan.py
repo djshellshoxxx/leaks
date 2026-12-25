@@ -17,6 +17,9 @@ import classification_lint  # noqa: E402
 import rustscan  # noqa: E402
 from common import load_fixture, materialize  # noqa: E402
 
+sys.path.insert(1, str(Path(__file__).resolve().parents[2] / "tools" / "arch"))
+import rng_lint  # noqa: E402
+
 GOOD = Path(__file__).resolve().parent / "fixtures" / "classification" / "good.toml"
 
 
@@ -67,6 +70,39 @@ class Tokens(unittest.TestCase):
         ):
             self.assertIn("[a]", rustscan.strip_rust(source), source)
 
+    def test_shebang_follows_rustc(self):
+        # rustc drops line 1 unless the next token after whitespace and
+        # non-doc comments is `[`. An unterminated comment is such a comment.
+        for first in (
+            "#!/*", "#! /* a", "#!/* /* */", "#!/* c */ x", "#!/** d */[a]", "#!/*! d */[a]",
+            "#!/// d", "#!//! d", "#!\xa0[a]", "#!\x1c[a]",
+        ):
+            for bom in ("", "\ufeff"):
+                source = f"{bom}{first}\nMARK\n"
+                self.assertEqual(rustscan.strip_rust(source).split("\n")[1], "MARK", first)
+                self.assertEqual(rng_lint.mask(source)[0].split("\n")[1], "MARK", first)
+
+    def test_prefix_r_inside_another_token_opens_no_raw_string(self):
+        # A lifetime, a literal suffix or a raw identifier ends the token, so
+        # the `"` after it starts an ordinary string holding `\"/*`.
+        text = r'''"x\"/*"'''
+        for before in (
+            "'r", "'br", "'_r", "'\u00e9", "'r#r", '"a"r', '"a"br', "'a'r", "b'a'r", 'r"a"r',
+            'r#"a"#r', '"a"x\u0301r', "r#r#", "r#br#",
+        ):
+            source = f"m!{{{before}{text}}}\nMARK\n"
+            for code in (rustscan.strip_rust(source), rng_lint.mask(source)[0]):
+                self.assertEqual(code.split("\n")[1], "MARK", before)
+
+    def test_raw_identifiers_and_lifetimes_stay_code(self):
+        source = "fn r#fn<'r, 'r#a>(r#type: &'r u8) { r#br }"
+        self.assertEqual(rustscan.strip_rust(source), source)
+        self.assertEqual(rng_lint.mask(source)[0], source)
+
+    def test_attribute_text_drops_raw_prefixes(self):
+        got = [a[3] for a in rustscan.attributes("#[r#cfg_attr(unix, r#path = x)] # [ r#allow(a::r#b) ]")]
+        self.assertEqual(got, ["#[cfg_attr(unix,path=x)]", "#[allow(a::b)]"])
+
     def test_marks_are_rust_whitespace(self):
         # U+200E and U+200F separate tokens in Rust but not in Python's `\s`.
         for mark in ("\u200e", "\u200f"):
@@ -108,6 +144,26 @@ class CfgTest(unittest.TestCase):
     def test_attribute_among_macro_arguments(self):
         self.assert_production("m!(#[cfg(test)] fn f() { MARK });")
 
+    def test_macro_argument_after_a_delimiter(self):
+        # The macro may drop the attribute and keep the item.
+        for source in (
+            "keep! { #[cfg(test)] fn f() { MARK } }",
+            "a::keep ! { x; #[cfg(test)] fn f() { MARK } }",
+            "keep!([x] #[cfg(test)] fn f() { MARK });",
+            "keep![{} #[test] fn f() { MARK }];",
+            "keep! { mod m { #[cfg(test)] fn f() { MARK } } }",
+            "macro_rules! m { () => { keep! { #[cfg(test)] fn f() { MARK } } }; }",
+        ):
+            self.assert_production(source)
+
+    def test_attribute_outside_a_macro_argument(self):
+        for source in (
+            "m! {}\n#[cfg(test)]\nfn f() { MARK }",
+            "fn f() -> ! { loop {} }\n#[cfg(test)]\nmod t { m! { MARK } }",
+            "#[cfg(test)]\nmod t { keep! { #[test] fn f() { MARK } } }",
+        ):
+            self.assert_test(source)
+
 
 class Files(unittest.TestCase):
     def test_declaration_among_macro_arguments(self):
@@ -127,6 +183,32 @@ class Files(unittest.TestCase):
     def test_raw_identifier_path_attribute(self):
         lib = '#[cfg(test)]\nmod v;\n#[r#path = "v.rs"]\nmod live;\n'
         self.assertEqual(test_only({"src/lib.rs": lib, "src/v.rs": ""}), set())
+
+    def test_auto_target_is_not_test_only(self):
+        for lib, extra in (
+            ("main", {"src/main.rs": ""}),
+            ("bin", {"src/bin.rs": "", "src/bin/tool.rs": ""}),
+            ("bin", {"src/bin.rs": "", "src/bin/tool/main.rs": ""}),
+        ):
+            files = {"crates/x/src/lib.rs": f"#[cfg(test)]\nmod {lib};\n"}
+            files |= {f"crates/x/{p}": s for p, s in extra.items()}
+            self.assertNotIn(list(files)[-1], test_only(files), extra)
+        files = {"crates/x/src/lib.rs": '#[cfg(test)]\n#[path = "x"]\nmod a;\n', "crates/x/build.rs": ""}
+        self.assertEqual(test_only(files), set())
+        # A module that only shares a build script's name is an ordinary module.
+        files = {"crates/x/src/lib.rs": "#[cfg(test)]\nmod build;\n", "crates/x/src/build.rs": ""}
+        self.assertEqual(test_only(files), {"crates/x/src/build.rs"})
+
+    def test_module_of_a_target_below_a_test_tree(self):
+        files = {
+            "src/lib.rs": "#[cfg(test)]\nmod bin;\n",
+            "src/bin.rs": "",
+            "src/bin/tool/main.rs": "mod h;",
+            "src/bin/tool/h.rs": "mod i;",
+            "src/bin/tool/h/i.rs": "",
+            "src/bin/t.rs": "",
+        }
+        self.assertEqual(test_only(files), {"src/bin.rs"})
 
     def test_target_root_is_not_test_only(self):
         files = {"src/lib.rs": "#[cfg(test)]\nmod v;", "src/v.rs": "mod w;", "src/w.rs": ""}
@@ -155,6 +237,67 @@ class Lint(unittest.TestCase):
             }
         )
         self.assertEqual(got, [])
+
+    def test_shebang_before_an_open_comment(self):
+        source = "#!/*\n#![allow(clippy::todo)]\npub fn f() { unsafe {} }\n"
+        got = self.findings({"crates/candor-app/src/m.rs": source})
+        self.assertIn("LW004 candor-app: crates/candor-app/src/m.rs:2 allows clippy::todo", got)
+        self.assertIn("US002 unsafe code outside the allow-list: crates/candor-app/src/m.rs:3", got)
+
+
+class RngLint(unittest.TestCase):
+    """rng_lint.py reads Rust through rustscan.py."""
+
+    BAD = "pub fn g() { thread_rng(); }\n"
+
+    def codes(self, lib: str, files: dict[str, str] | None = None) -> list[str]:
+        tree = {
+            "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+            "crates/x/Cargo.toml": '[package]\nname = "x"\n',
+            "crates/x/src/lib.rs": lib,
+            "allow.toml": "schema = 1\n",
+        }
+        tree |= {f"crates/x/{p}": s for p, s in (files or {}).items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            materialize(tree, Path(tmp))
+            errors, _, _ = rng_lint.check(Path(tmp), Path(tmp) / "allow.toml")
+            return sorted({code for code, _ in errors})
+
+    def test_shebang_before_an_open_comment(self):
+        self.assertEqual(self.codes("#!/*\n" + self.BAD), ["RN002"])
+        self.assertEqual(self.codes('#!/*\nconst P: &str = "/dev/urandom";\n'), ["RN003"])
+
+    def test_prefix_r_inside_another_token(self):
+        for before in ("'r", '"a"r', "r#r#"):
+            source = f"m!{{{before}" + r'''"x\"/*"}''' + "\n" + self.BAD
+            self.assertEqual(self.codes(source), ["RN002"], before)
+
+    def test_test_declaration_does_not_exempt_a_binary(self):
+        main = {"src/main.rs": "fn main() { thread_rng(); }\n"}
+        self.assertEqual(self.codes("#[cfg(test)]\nmod main;\n", main), ["RN002"])
+        tool = {"src/bin.rs": "", "src/bin/tool.rs": "fn main() { thread_rng(); }\n"}
+        self.assertEqual(self.codes("#[cfg(test)]\nmod bin;\n", tool), ["RN002"])
+        child = {"src/bin.rs": "", "src/bin/tool/main.rs": "mod h;\nfn main() {}\n", "src/bin/tool/h.rs": self.BAD}
+        self.assertEqual(self.codes("#[cfg(test)]\nmod bin;\n", child), ["RN002"])
+
+    def test_raw_identifier_redirect_is_followed(self):
+        for attr in ('r#path = "../tests/h.rs"', 'r#cfg_attr(unix, path = "../tests/h.rs")',
+                     'cfg_attr(unix, r#path = "../tests/h.rs")'):
+            self.assertEqual(self.codes(f"#[{attr}]\nmod h;\n", {"tests/h.rs": self.BAD}), ["RN002"], attr)
+
+    def test_direction_marks_do_not_hide_a_redirect(self):
+        files = {"tests/h.rs": self.BAD}
+        for attr in ('#\u200e[path = "../tests/h.rs"]', '#[path\u200f= "../tests/h.rs"]'):
+            self.assertEqual(self.codes(f"{attr}\nmod h;\n", files), ["RN002"], ascii(attr))
+        with self.assertRaises(rng_lint.CannotCheck):
+            self.codes('include\u200e!("../tests/h.rs");\n', files)
+
+    def test_attribute_on_a_macro_argument(self):
+        source = (
+            "macro_rules! keep { (#[$a:meta] $i:item) => { $i } }\n"
+            "keep! { #[cfg(test)] fn live() { thread_rng(); } }\n"
+        )
+        self.assertEqual(self.codes(source), ["RN002"])
 
 
 if __name__ == "__main__":
