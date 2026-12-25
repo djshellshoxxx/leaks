@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from budget import MAX_RESPONSE, BudgetExceeded
 
 STATUS_RE = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?")
-LENGTH_RE = re.compile(rb"(?im)^content-length:[ \t]*([^\r\n]*?)[ \t]*\r?$")
 
 
 @dataclass(frozen=True)
@@ -40,6 +39,13 @@ def proxy_line(circuit):
             f"::1 {circuit & 0xffff} 80\r\n").encode()
 
 
+def _content_lengths(fields):
+    """The values of the Content-Length lines. No regex: the bytes are the server's, and
+    one that backtracks could not be interrupted by the run's time bound."""
+    split = (line.partition(b":") for line in fields)
+    return [value.strip(b" \t") for name, colon, value in split if colon and name.lower() == b"content-length"]
+
+
 def parse_responses(data):
     """Responses framed by Content-Length, and the bytes that belong to none."""
     out, pos = [], 0
@@ -47,12 +53,12 @@ def parse_responses(data):
         end = data.find(b"\r\n\r\n", pos)
         if end < 0:
             break
-        head = data[pos:end]
-        status = STATUS_RE.fullmatch(head.split(b"\r\n", 1)[0])
+        first, *fields = data[pos:end].split(b"\r\n")
+        status = STATUS_RE.fullmatch(first)
         if not status:
             break
         length = 0
-        lengths = LENGTH_RE.findall(head)
+        lengths = _content_lengths(fields)
         if lengths:
             if len(lengths) > 1 or not lengths[0].isdigit() or len(lengths[0]) > 10:
                 break

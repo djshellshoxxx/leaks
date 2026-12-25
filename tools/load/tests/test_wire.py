@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The exchange engine, response splitting and judging, including hostile responses."""
+import time
 import unittest
 
 import context  # noqa: F401
@@ -40,6 +41,18 @@ class Split(unittest.TestCase):
                 self.assertEqual(len(got), count)
                 self.assertEqual(rest == b"", rest_empty)
                 self.assertEqual(all(r.complete for r in got), complete)
+
+
+    def test_hostile_length_line_is_parsed_in_linear_time(self):
+        data = b"HTTP/1.1 200 X\r\nContent-Length:" + b" " * 1500 + b"\rx\r\n\r\n"
+        start = time.monotonic()
+        got, rest = wire.parse_responses(data)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual((got, rest), ([], data))
+
+    def test_length_value_may_be_padded(self):
+        got, rest = wire.parse_responses(b"HTTP/1.1 200 X\r\ncOnTeNt-LeNgTh: \t1 \t\r\n\r\nx")
+        self.assertEqual(([r.complete for r in got], rest), ([True], b""))
 
 
 class Judging(unittest.TestCase):
