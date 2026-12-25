@@ -210,6 +210,33 @@ class Files(unittest.TestCase):
         }
         self.assertEqual(test_only(files), {"src/bin.rs"})
 
+    def test_any_module_of_a_target_below_a_test_tree(self):
+        main, tool = "src/bin/tool/main.rs", "src/bin/tool"
+        for source, modules in (
+            ("mod h;", {f"{tool}/h/mod.rs": ""}),
+            ("mod h;", {f"{tool}/h/mod.rs": "mod i;", f"{tool}/h/i.rs": ""}),
+        ):
+            files = {"src/lib.rs": "#[cfg(test)]\nmod bin;\n", "src/bin.rs": "", main: source} | modules
+            self.assertEqual(test_only(files), {"src/bin.rs"}, source)
+        for source, path in (("mod inner { mod h; }", "inner/h.rs"), ("mod a { mod b { mod h; } }", "a/b/h/mod.rs")):
+            files = {"src/lib.rs": "#[cfg(test)]\nmod bin;\n", "src/bin.rs": "", main: source, f"{tool}/{path}": ""}
+            self.assertEqual(test_only(files), set(), source)
+
+    def test_nested_declaration_that_cannot_be_placed(self):
+        # `h` is src/a/b/h.rs, a directory this reader does not work out.
+        files = {
+            "src/lib.rs": "mod a;",
+            "src/a.rs": "#[cfg(test)]\nmod b;\nfn f() {}",
+            "src/main.rs": "mod a { pub mod b { pub mod h; } }",
+            "src/a/b.rs": "",
+            "src/a/b/h.rs": "",
+        }
+        self.assertEqual(test_only(files), set())
+
+    def test_inline_module_pulls_in_no_file(self):
+        files = {"src/lib.rs": "#[cfg(not(test))]\nmod a {}\n#[cfg(test)]\nmod a;\n", "src/a.rs": ""}
+        self.assertEqual(test_only(files), {"src/a.rs"})
+
     def test_target_root_is_not_test_only(self):
         files = {"src/lib.rs": "#[cfg(test)]\nmod v;", "src/v.rs": "mod w;", "src/w.rs": ""}
         files["src/lib.rs"] += "\n#[cfg(test)]\nmod w;"
@@ -236,6 +263,42 @@ class Lint(unittest.TestCase):
                 "crates/candor-app/src/bin/t/h.rs": "#![forbid(unsafe_code)]\n#![allow(clippy::todo)]\n",
             }
         )
+        self.assertEqual(got, [])
+
+    def test_modules_of_a_binary_below_a_test_tree(self):
+        main = "#![forbid(unsafe_code)]\n"
+        bad = "#![allow(clippy::todo)]\n"
+        for source, path in (("mod h;", "h/mod.rs"), ("mod inner { mod h; }", "inner/h.rs")):
+            got = self.findings(
+                {
+                    "crates/candor-app/src/lib.rs": "#![forbid(unsafe_code)]\n#[cfg(test)]\nmod bin;\n",
+                    "crates/candor-app/src/bin.rs": main,
+                    "crates/candor-app/src/bin/tool/main.rs": f"{main}{source}\n",
+                    f"crates/candor-app/src/bin/tool/{path}": bad,
+                }
+            )
+            self.assertIn(f"LW004 candor-app: crates/candor-app/src/bin/tool/{path}:1 allows clippy::todo", got)
+
+    def test_visibility_spacing_does_not_hide_a_module(self):
+        for head in ("pub (crate) mod", "pub(crate)mod", "pub (in crate) unsafe mod", "pub mod"):
+            source = f"#![forbid(unsafe_code)]\n#[allow(clippy::todo)]\n{head} m {{}}\n"
+            got = self.findings({"crates/candor-app/src/lib.rs": source})
+            self.assertIn("LW004 candor-app: crates/candor-app/src/lib.rs:2 allows clippy::todo", got, head)
+
+    def test_modules_of_a_target_below_a_non_production_directory(self):
+        for where in ("tests", "benches", "fuzz", "examples"):
+            got = self.findings(
+                {
+                    "crates/candor-app/Cargo.toml": '[package]\nname = "candor-app"\n[lints]\nworkspace = true\n'
+                    f'[[bin]]\nname = "t"\npath = "{where}/t/main.rs"\n',
+                    f"crates/candor-app/{where}/t/main.rs": "#![forbid(unsafe_code)]\nmod h;\n",
+                    f"crates/candor-app/{where}/t/h.rs": "#![allow(clippy::todo)]\n",
+                }
+            )
+            self.assertIn(f"LW004 candor-app: crates/candor-app/{where}/t/h.rs:1 allows clippy::todo", got)
+
+    def test_test_directories_are_not_production(self):
+        got = self.findings({"crates/candor-app/tests/it.rs": "#![allow(clippy::todo)]\n"})
         self.assertEqual(got, [])
 
     def test_shebang_before_an_open_comment(self):

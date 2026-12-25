@@ -62,7 +62,7 @@ LOCAL_CONFIG_RE = re.compile(r"(^|/)(\.?clippy\.toml|\.cargo/config(\.toml)?)$")
 ROOT_CARGO_CONFIG = ".cargo/config.toml"
 REMAP_FLAG = "--remap-path-prefix"
 NOT_PRODUCTION_DIRS = ("tests/", "benches/", "fuzz/", "examples/")
-WIDE_ITEM_RE = re.compile(r"\s*(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
+WIDE_ITEM_RE = re.compile(r"\s*(pub\b(\s*\([^)]*\))?\s*)?(unsafe\b\s*)?(mod|impl|trait|extern)\b")
 NATIVE_BUILD_DEPS = {"cc", "cmake", "bindgen", "pkg-config", "vcpkg"}
 
 
@@ -325,11 +325,9 @@ def check_crates(root: Path, files: list[str], rules: Rules, findings: list) -> 
             for f in files
             if f.startswith(prefix) and (f.endswith(".rs") or f in custom)
         }
-        production = {
-            f: code
-            for f, code in stripped.items()
-            if f in custom or not f.removeprefix(prefix).startswith(NOT_PRODUCTION_DIRS)
-        }
+        # A manifest target in such a directory makes it production: its modules lie there too.
+        skipped = tuple(prefix + d for d in NOT_PRODUCTION_DIRS if not any(c.startswith(prefix + d) for c in custom))
+        production = {f: code for f, code in stripped.items() if not f.startswith(skipped)}
         check_allows(crate, production, set(custom), crate in allow, findings)
 
         if crate in allow:
