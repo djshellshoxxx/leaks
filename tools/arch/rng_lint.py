@@ -44,7 +44,7 @@ RAND_ITEMS = r"rng|random\w*|thread_rng|rngs|prelude|distr|distributions|seq|Rng
 PATTERNS = [(re.compile(p), what) for p, what in (
     (rf"(?<![\w])(?:{GENERATORS})\b\s*(?:::|;|as\b)", "another generator crate"),
     # `rand::` alone may be a local module (candor-sealer has one), so name the items.
-    (rf"(?<![\w:>])rand::(?:(?:{RAND_ITEMS})\b|\{{)|(?<![\w>])::rand::|\b(?:extern\s+crate|use)\s+(?:::)?rand\s*(?:;|as\b)"
+    (rf"(?<![\w:])rand::(?:(?:{RAND_ITEMS})\b|\{{)|(?<!\w)::rand::|\b(?:extern\s+crate|use)\s+(?:::)?rand\s*(?:;|as\b)"
      r"|\buse\s+(?:::)?\{[^{};]*?(?<![\w:])(?:::)?rand\s*(?:[,}]|as\b)",
      "the rand crate"),
     (r"\b(?:openssl|ring|boring|aws_lc_rs)::(?:rand\b|\{[^}]*\brand\b)|\brand(?:_priv)?_bytes\b|\bRAND_(?:priv_|pseudo_)?bytes(?:_ex)?\b",
@@ -55,7 +55,7 @@ PATTERNS = [(re.compile(p), what) for p, what in (
     (r"\b(?:new_v4|new_v7|now_v7)\b", "an identifier crate's internal randomness"),
 )]
 # In a crate with no `mod rand` of its own, every `rand::` path is the rand crate.
-ANY_RAND = re.compile(r"(?<![\w:>])rand::")
+ANY_RAND = re.compile(r"(?<![\w:])rand::")
 LOCAL_RAND = re.compile(r"\bmod\s+(?:r#)?rand\b")
 DEVICE = re.compile(r"/dev/u?random")
 BACKEND = re.compile(r"getrandom_backend|__getrandom(?:_v\d+)?_custom|register_custom_getrandom")
@@ -63,13 +63,13 @@ CONCAT = re.compile(r"\bconcat\s*!\s*[(\[{]")
 INCLUDE_ALIAS = re.compile(r"\buse\b[^;]*\binclude\s+as\b")
 # A `use` declaration still waiting for its `;`.
 OPEN_USE = re.compile(r"(?:^|[;{}\]]\s*)(?:pub(?:\s*\([^)]*\))?\s+)?use\b(?!\s*<)[^;]*$")
-# A `::` goes on with a path only after a name or a generic-closing `>`. After a keyword, a
-# lifetime, an arrow, a shift or a comparison it starts one, and the space there is kept:
-# the patterns tell a leading `::rand` from `x::rand` by what stands before it.
+# The patterns tell a leading `::rand` from `x::rand` by what stands before it, so a space
+# before `::` is removed only after a name. After a keyword, a lifetime or any punctuation,
+# `>` included (it may close the generic list of an `impl`), the `::` may start a path.
 KEYWORDS = "use|as|in|return|dyn|impl|where|match|if|else|break|yield|for|mut|ref|move|while|let|pub"
-PATH_GOES_ON = re.compile(rf"((?<![\w'])(?!(?:{KEYWORDS})\b)\w+|(?<![-=>\s])>)\s+::")
-# The same roots written without the space.
-UNSPACED_ROOT = re.compile(rf"(\b(?:{KEYWORDS})|=>|->|>>)::")
+PATH_GOES_ON = re.compile(rf"((?<![\w'])(?!(?:{KEYWORDS})\b)\w+)\s+::")
+# A root written without the space after a keyword.
+UNSPACED_ROOT = re.compile(rf"\b({KEYWORDS})::")
 
 
 # A string literal argument of include! or of `path =`.
@@ -248,7 +248,7 @@ def production_sources(root, cargo):
         for f in sorted(pulled - set(sources)):
             sources[f] = read(root / f)
         stripped = {path: rustscan.strip_rust(text) for path, text in sources.items()}
-        test_files = rustscan.test_only_files(stripped) - pulled
+        test_files = rustscan.test_only_files(stripped, pulled) - pulled
         more = set()
         for path, text in sources.items():
             if path not in test_files:
