@@ -23,8 +23,12 @@ python3 tools/watcher/watcher.py check --release /tmp/release.json --onion ADDRE
 ```
 
 The report is JSON on stdout. Exit 0: every route matched. Exit 1: a mismatch. Exit 2: could
-not check (a bad argument or list, no proxy, a timeout, a cut-off response). A mismatch
-outranks "not checked". Never treat 2 as a pass.
+not check (a bad argument or list, an internal error, no working proxy, or no reply byte before
+the deadline). A mismatch outranks "not checked". Never treat 2 as a pass.
+
+Once one byte of a reply has arrived it is judged, because a browser acts on what it receives.
+A reply that is short, not closed, too long or not HTTP/1.1 is a mismatch. A Tor circuit that
+breaks or stalls in the middle of a reply therefore gives a false mismatch; read the findings.
 
 Run the tests (they use a fake SOCKS5 server on loopback, no Tor and no network):
 
@@ -51,7 +55,8 @@ There are no other assets to fetch: the source UI has no sub-resources (SW-19 is
 - The only address ever connected to is the loopback proxy. The onion name goes to the proxy
   as a SOCKS5 domain name. There is no direct connection and no fallback.
 - Only checksum-valid v3 `.onion` names on port 80. Redirects are reported, never followed.
-- Head, body and list sizes are bounded, and one deadline covers each whole fetch.
+- Head, body and list sizes are bounded, and one deadline covers each whole fetch. Reading
+  stops at the size limit.
 - Each fetch sends new random SOCKS credentials, which asks Tor for a separate circuit.
 
 ## Not covered

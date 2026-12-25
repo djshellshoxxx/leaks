@@ -5,8 +5,10 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import support
+import compare
 import releaselist
 import watcher
 
@@ -57,6 +59,28 @@ class Cli(unittest.TestCase):
         with support.FakeTor(site=lambda p: b"HTTP/1.1 200 OK\r\n\r\n") as tor:
             self.assertEqual(self.check(tor)[0], 1)
 
+    def test_a_modified_reply_cannot_hide_as_not_checked(self):
+        evil = support.page(main="<script>steal()</script>")
+        no_csp = [h for h in support.PAGE_HEADERS if h[0] != "Content-Security-Policy"]
+        longer = [[n, "65537" if n == "Content-Length" else v] for n, v in no_csp]
+        plain = support.page_response(body=evil, headers=no_csp)
+        cases = {  # name: (reply, proxy mode, expected finding)
+            "left open": (plain, "no-close", "unexpected element <script>"),
+            "overstated length": (support.page_response(body=evil, headers=longer), None,
+                                  "unexpected element <script>"),
+            "cut short": (plain[:-100], None, "unexpected element <script>"),
+            "LF only": (b"HTTP/1.1 200 OK\nContent-Type: text/html\n\n<script>steal()</script>",
+                        None, "head"),
+            "short redirect": (b"HTTP/1.1 302 Found\r\nLocation: http://evil.example/\r\n"
+                               b"Content-Length: 1\r\n\r\n", None, "redirect not followed"),
+        }
+        for name, (raw, mode, finding) in cases.items():
+            with self.subTest(name), support.FakeTor(site=lambda p: raw, mode=mode) as tor:
+                code, out = self.check(tor, timeout="0.5")
+                report = json.loads(out)
+                self.assertEqual((code, report["result"]), (1, "mismatch"))
+                self.assertIn(finding, " ".join(report["routes"][0]["findings"]))
+
     def test_redirect_is_not_followed(self):
         raw = b"HTTP/1.1 301 Moved\r\nLocation: http://evil.example/\r\nContent-Length: 0\r\n\r\n"
         with support.FakeTor(site=lambda p: raw) as tor:
@@ -81,6 +105,24 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual([r["result"] for r in json.loads(out)["routes"]],
                          ["mismatch", "not-checked"])
+
+    def test_one_unchecked_route_is_not_a_pass(self):
+        def half(path):
+            return b"" if path == "/robots.txt" else support.page_response()
+
+        with support.FakeTor(site=half) as tor:
+            code, out = self.check(tor)
+        report = json.loads(out)
+        self.assertEqual((code, report["result"]), (2, "not-checked"))
+        self.assertEqual([r["result"] for r in report["routes"]], ["match", "not-checked"])
+
+    def test_an_internal_error_is_not_a_mismatch_or_a_pass(self):
+        with support.FakeTor() as tor, \
+                mock.patch.object(compare, "compare", side_effect=RecursionError("secret")):
+            code, out = self.check(tor)
+        self.assertEqual(code, 2)
+        self.assertIn("internal error (RecursionError)", out)
+        self.assertNotIn("secret", out)
 
     def test_bad_arguments_never_connect(self):
         bad_list = pathlib.Path(self.tmp.name, "bad.json")

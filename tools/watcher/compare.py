@@ -47,13 +47,14 @@ def _headers(release, route, response):
 
 
 def compare(release, route, response):
+    findings = list(response.faults)
     if response.status_line != "HTTP/1.1 200 OK":
-        findings = [f"status is {_clip(response.status_line)}, not 200 OK"]
+        findings.append(f"status is {_clip(response.status_line)}, not 200 OK")
         for name, value in response.headers:
             if 300 <= response.status < 400 and name.lower() == "location":
                 findings.append(f"redirect not followed: {_clip(value)}")
         return findings[:markup.MAX_FINDINGS]
-    findings = _headers(release, route, response)
+    findings += _headers(release, route, response)
     if response.head_bytes != release["head_bytes"]:
         findings.append(f"response head is {response.head_bytes} bytes, not {release['head_bytes']}")
     if len(response.body) != route["body_bytes"]:
