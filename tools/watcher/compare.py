@@ -63,5 +63,7 @@ def compare(release, route, response):
         if hashlib.sha256(response.body).hexdigest() != route["body_sha256"]:
             findings.append("body digest differs from the release")
     else:
-        findings += markup.check_page(response.body, release["style_sha256"], route["language"])
+        screen = route["path"].removeprefix("/" + route["language"])
+        findings += markup.check_page(response.body, release["style_sha256"], route["language"],
+                                      screen)
     return findings[:markup.MAX_FINDINGS]

@@ -38,15 +38,19 @@ python3 -m unittest discover -s tools/watcher/tests -t tools/watcher/tests
 
 ## What is compared
 
-Routes: `/`, `/en/`, `/en/safety`, `/en/safety/tips`, `/en/status`, `/robots.txt`.
+Routes: `/`, `/en/`, `/en/safety`, `/en/safety/tips`, `/en/status`, `/en/new`, `/en/login`,
+`/robots.txt`. These are the GET routes of 11 §5.5 that need no session.
 
 - Status line, response head length, exact header names, order and values, CSP included.
 - `Set-Cookie` is only the pre-session cookie in its released form (pages), or absent
   (`robots.txt`). `X-Pad` holds only padding.
 - `robots.txt`: SHA-256 of the whole body.
 - Pages: body length, SHA-256 of the one inline stylesheet, and a strict allow-list of markup.
-  Scripts, images, frames, event handlers, inline `style`, refresh tags, off-site links, other
-  form targets or fields, comments and anything outside the grammar are reported.
+  Scripts, images, frames, event handlers, inline `style`, refresh tags, off-site links,
+  comments and anything outside the grammar are reported.
+- Forms, inputs, buttons and labels must have the released attributes and values for their page
+  (`forms.py`). Header, main, footer and the Leave form must be there, and on `/en/login` the
+  passphrase form, field and button.
 
 There are no other assets to fetch: the source UI has no sub-resources (SW-19 is withdrawn).
 
@@ -69,7 +73,12 @@ There are no other assets to fetch: the source UI has no sub-resources (SW-19 is
   `generate`, so it is only as good as that checkout.
 - Operator Statement, Key Directory checkpoints and witnesses.
 - Page text, translations, operator-configured content, and the template set as such. A change
-  of wording or of which allowed links appear is not noticed.
+  of wording (including a warning or honesty line replaced by other text) is not noticed.
+- Removed or moved elements other than those listed above: the protection banner, warnings,
+  honesty lines, links, lists, whole sections and the `/en/new` form can vanish unnoticed
+  (padding hides the change of length). Order and nesting are not checked.
+- `/en/new`: which channels and modes are offered comes from the instance's configuration, so
+  any well-formed channel id is accepted.
 - Anything behind a form or session: POST responses, logged-in pages, error and busy pages.
   Modifications aimed at particular sessions or delayed ones are invisible to any watcher.
 - Locales other than the production list in the tree.
@@ -86,12 +95,13 @@ There are no other assets to fetch: the source UI has no sub-resources (SW-19 is
 | `socks5.py` | the only network path |
 | `onionhttp.py` | strict bounded HTTP/1.1 (parses hostile input) |
 | `markup.py` | strict page grammar (parses hostile input) |
+| `forms.py` | released forms and required elements per page |
 | `compare.py` | one response against one listed route |
 | `releaselist.py` | digest list format and validation |
 | `tree_release.py` | digest list from the Rust sources |
 
 `tree_release.py` reads the sources as text and stops if a construct it relies on changes
 shape. It repeats the stylesheet minifier of `candor-source-ui`; if that changes, the watcher
-reports a mismatch until this copy follows. `markup.py` holds the allowed markup of the four
-watched screens; a template change that adds markup there needs the same update, and no test
-ties the two together yet.
+reports a mismatch until this copy follows. `markup.py` and `forms.py` hold the allowed markup
+of the watched screens; a template change there needs the same update, and no test ties the two
+together yet.

@@ -38,6 +38,12 @@ class Compare(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(check(PAGE, support.page_response(headers=headers)))
 
+    def test_the_route_path_selects_the_screen(self):
+        login = dict(PAGE, path="/en/login")
+        response = support.page_response(body=support.page(main=support.LOGIN_FORM))
+        self.assertEqual(check(login, response), [])
+        self.assertTrue(check(PAGE, response))
+
     def test_status_redirect_is_reported_with_a_bounded_location(self):
         raw = (b"HTTP/1.1 302 Found\r\nLocation: http://evil.example/" + b"a" * 4000
                + b"\r\nContent-Length: 0\r\n\r\n")

@@ -24,8 +24,8 @@ LOCALE_RS, TOKEN_RS = _UI + "src/locale.rs", _WEB + "token.rs"
 LIMITS_RS, HTTP_RS = _WEB + "limits.rs", _WEB + "http.rs"
 INPUTS = (PAGE_RS, CSS, ROUTES_RS, LOCALE_RS, TOKEN_RS, LIMITS_RS, HTTP_RS)
 
-# Anonymous GET pages with no session state (11 §5.5); "/" also serves the landing page.
-STATIC_SCREENS = ("Landing", "Safety", "SafetyTips", "Status")
+# Every GET page an anonymous first-time visitor gets (11 §5.5); "/" also serves the landing page.
+STATIC_SCREENS = ("Landing", "Safety", "SafetyTips", "Status", "New", "Login")
 _STRING = r'"((?:[^"\\]|\\.)*)"'
 
 

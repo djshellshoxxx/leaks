@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import hashlib
+import re
 import unittest
 
 import support
@@ -8,8 +9,8 @@ import markup
 STYLE = hashlib.sha256(support.CSS.encode()).hexdigest()
 
 
-def findings(body):
-    return markup.check_page(body, STYLE, "en")
+def findings(body, screen="/"):
+    return markup.check_page(body, STYLE, "en", screen)
 
 
 class Markup(unittest.TestCase):
@@ -66,6 +67,72 @@ class Markup(unittest.TestCase):
         for name, extra in main.items():
             with self.subTest(name):
                 self.assertTrue(findings(support.page(main=extra)))
+
+    def test_the_released_forms_pass_on_their_own_screen_only(self):
+        for screen, form in (("/new", support.NEW_FORM), ("/login", support.LOGIN_FORM)):
+            body = support.page(main=form)
+            with self.subTest(screen):
+                self.assertEqual(findings(body, screen), [])
+                for other in {"/", "/new", "/login"} - {screen}:
+                    self.assertTrue(findings(body, other), other)
+        self.assertEqual(findings(support.page(), "/new"), [], "a stale snapshot shows no form")
+
+    def test_a_changed_form_on_new_or_login(self):
+        new, login = support.NEW_FORM, support.LOGIN_FORM
+        cases = {
+            "new, other target": ("/new", new.replace('"/en/new"', '"//evil.example/"')),
+            "new, get": ("/new", new.replace('method="post"', 'method="get"')),
+            "new, free text": ("/new", new + '<input type="text" name="name">'),
+            "new, other field": ("/new", new.replace('name="mode"', 'name="track"', 1)),
+            "new, other mode": ("/new", new.replace('value="identified"', 'value="x"')),
+            "new, channel value": ("/new", new.replace('value="c1c1"', 'value="a b"')),
+            "new, formaction": ("/new", new.replace("<button ", '<button formaction="/x" ')),
+            "login, other target": ("/login", login.replace('"/en/login"', '"/en/x"')),
+            "login, hidden extra": ("/login", login.replace(
+                "</form>", '<input type="hidden" name="track" value="1"></form>')),
+            "login, autocomplete on": ("/login", login.replace('autocomplete="off"',
+                                                               'autocomplete="on"')),
+            "login, second field": ("/login", login + support.PASSPHRASE_INPUT),
+            "login, second form": ("/login", login + login),
+            "login, button value": ("/login", login.replace('value="login"', 'value="x"')),
+            "login, no form": ("/login", ""),
+            "login, no field": ("/login", login.replace(support.PASSPHRASE_INPUT, "")),
+            "login, no button": ("/login", login.replace(support.OPEN_BUTTON, "<p>x</p>")),
+        }
+        for name, (screen, main) in cases.items():
+            with self.subTest(name):
+                self.assertTrue(findings(support.page(main=main), screen))
+
+    def test_the_safety_page_has_a_second_leave_form(self):
+        self.assertEqual(findings(support.page(main=support.SAFETY_LEAVE), "/safety"), [])
+        self.assertIn("expected 2 leave form, found 1", findings(support.page(), "/safety"))
+
+    def test_removed_landmarks(self):
+        page = support.page().decode()
+        for name, pattern in (("header", r"<header>.*?</header>"),
+                              ("footer", r"<footer>.*?</footer>"),
+                              ("main", r"</?main[^>]*>"),
+                              ("leave form", r"<form .*?</form>")):
+            with self.subTest(name):
+                cut, n = re.subn(pattern, "", page, flags=re.S)
+                self.assertTrue(n)
+                self.assertIn(f"expected one {name}, found 0", findings(cut.encode()))
+
+    def test_each_rule_reports_its_own_finding(self):
+        page = support.page()
+        token = b"c" * 64
+        cases = {
+            "doctype": (page.replace(b"<!DOCTYPE html>", b""), "doctype"),
+            "no padding": (re.sub(rb"<!-- *-->", b"", page), "padding comment, found 0"),
+            "two paddings": (support.page(main="<!-- --></body>"), "padding comment, found 2"),
+            "button": (page.replace(b'<button type="submit">', b'<button type="reset">'),
+                       "<button>"),
+            "short token": (page.replace(token, b"c" * 63), "<input>"),
+            "token text": (page.replace(token, b"z" * 64), "<input>"),
+        }
+        for name, (body, finding) in cases.items():
+            with self.subTest(name):
+                self.assertIn(finding, "; ".join(findings(body)))
 
     def test_content_after_the_document(self):
         self.assertTrue(findings(support.page(tail="<p>x</p>")))

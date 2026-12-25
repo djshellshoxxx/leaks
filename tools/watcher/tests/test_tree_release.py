@@ -23,7 +23,8 @@ class FromTheTree(unittest.TestCase):
 
     def test_watches_the_static_anonymous_routes(self):
         self.assertEqual(sorted(self.routes), [
-            "/", "/en/", "/en/safety", "/en/safety/tips", "/en/status", "/robots.txt"])
+            "/", "/en/", "/en/login", "/en/new", "/en/safety", "/en/safety/tips", "/en/status",
+            "/robots.txt"])
 
     def test_headers_match_the_tier_w_contract(self):
         names = [n for n, _ in self.routes["/en/"]["headers"]]

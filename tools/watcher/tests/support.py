@@ -50,12 +50,45 @@ def release():
     }
 
 
+# The released forms of /en/new and /en/login, as candor-source-ui renders them on GET.
+_TOKEN_INPUT = f'<input type="hidden" name="csrf" value="{"c" * 64}">'
+NEW_FORM = (
+    f'<form method="post" action="/en/new">{_TOKEN_INPUT}<fieldset><legend>q</legend>'
+    '<input type="radio" name="channel_id" value="c1c1" id="f-channel_id" '
+    'aria-describedby="d-channel-0" checked><label for="f-channel_id"><bdi>n</bdi></label>'
+    '<input type="radio" name="channel_id" value="c2-_" id="f-channel_id-1" '
+    'aria-describedby="d-channel-1" disabled><label for="f-channel_id-1">n</label>'
+    '</fieldset><fieldset><legend>q</legend>'
+    '<input type="radio" name="mode" value="anonymous" id="f-mode" aria-describedby="d-mode-0" '
+    'checked><label for="f-mode">a</label>'
+    '<input type="radio" name="mode" value="confidential" id="f-mode-1" '
+    'aria-describedby="d-mode-1"><label for="f-mode-1">c</label>'
+    '<input type="radio" name="mode" value="identified" id="f-mode-2" '
+    'aria-describedby="d-mode-2"><label for="f-mode-2">i</label>'
+    '</fieldset><button class="btn-primary" type="submit">Continue</button></form>')
+PASSPHRASE_INPUT = (
+    '<input type="text" id="f-passphrase" name="passphrase" autocomplete="off" '
+    'autocapitalize="none" spellcheck="false" dir="ltr" maxlength="256" '
+    'aria-describedby="h-passphrase">')
+OPEN_BUTTON = ('<button type="submit" name="action" value="login" class="btn-primary">Open'
+               '</button>')
+LOGIN_FORM = (
+    f'<form method="post" action="/en/login">{_TOKEN_INPUT}<label for="f-passphrase">p</label>'
+    f'<p class="hint" id="h-passphrase">w</p>{PASSPHRASE_INPUT}{OPEN_BUTTON}'
+    '<button type="submit" name="layout" value="ten">Ten</button></form>')
+
+
+SAFETY_LEAVE = (f'<form method="post" action="/en/leave">{_TOKEN_INPUT}'
+                '<button type="submit">Leave</button></form>')
+
+
 def page(css=CSS, head_extra="", main="<h1>Hello</h1>", tail=""):
     html = (
         '<!DOCTYPE html>\n<html lang="en" dir="ltr">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="referrer" content="no-referrer">\n<link rel="icon" href="data:,">\n'
         f"<title>t</title>\n<style>{css}</style>\n{head_extra}</head>\n<body>\n"
-        f'<a class="skip" href="#main">s</a>\n<main id="main" tabindex="-1">{main}</main>\n'
+        f'<a class="skip" href="#main">s</a>\n<header><p>b</p></header>\n'
+        f'<main id="main" tabindex="-1">{main}</main>\n'
         '<footer><form method="post" action="/en/leave">'
         f'<input type="hidden" name="csrf" value="{"c" * 64}">'
         '<button type="submit">Leave</button></form></footer>\n'
