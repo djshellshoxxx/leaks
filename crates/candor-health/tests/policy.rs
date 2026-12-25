@@ -46,7 +46,8 @@ fn expected(host: HostRole, check: CheckId) -> Vec<Action> {
         ) => vec![A::StopSourceWeb],
         (HostRole::Intake, C::CryptoSelftest) => vec![A::StopSourceWeb, A::StopCryptoService],
         (HostRole::Intake, C::SecurityFloor) => vec![A::StopSourceWeb, A::RefuseTrustPathStart],
-        // F10, F22, and F5 for an unsealable Intake Routing Key.
+        // F10, F22 and F5. F5b lets intake continue for the same check; the
+        // result cannot tell the rows apart (README).
         (
             HostRole::Intake,
             C::ClockOffset | C::ClockIndependentFloor | C::KdSnapshotAge | C::KeyAvailability,
@@ -58,6 +59,8 @@ fn expected(host: HostRole, check: CheckId) -> Vec<Action> {
         (HostRole::Core, C::CryptoSelftest) => vec![A::StopCryptoService],
         (HostRole::Core, C::SecurityFloor) => vec![A::RefuseTrustPathStart],
         (HostRole::Core, C::EpochRunway | C::KeyAvailability) => vec![A::CloseChannelIntake],
+        // F10, FAIL-009.
+        (HostRole::Core, C::ClockOffset) => vec![A::PauseAuditCheckpoints],
         _ => Vec::new(),
     }
 }

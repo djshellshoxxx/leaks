@@ -84,26 +84,86 @@ fn debug_output_does_not_show_the_open_day() {
     assert_eq!(format!("{quiet:?}"), format!("{busy:?}"));
 }
 
+/// Take every band that is waiting.
+fn drain(a: &mut DailyAggregator) -> Vec<DailyBand> {
+    let mut out = Vec::new();
+    while let Some(b) = a.pending() {
+        out.push(b);
+        a.confirm();
+    }
+    out
+}
+
 #[test]
-fn a_corrected_forward_clock_jump_does_not_silence_later_days() {
+fn a_forward_clock_jump_releases_nothing_and_keeps_the_value() {
     let mut a = DailyAggregator::new();
-    a.observe(at(100, 0), HealthStatus::Ok);
-    // The clock jumps ahead: the open day is released early (a known limit).
+    a.observe(at(100, 0), HealthStatus::Down);
     a.tick(at(900, 0));
-    assert_eq!(a.pending(), Some(band(100, HealthStatus::Ok)));
-    a.confirm();
-    a.observe(at(900, 1), HealthStatus::Down);
-    // Corrected. Day 100 is released already, so it is not reopened.
+    assert_eq!(a.pending(), None);
+    // Corrected.
     a.observe(at(100, 5), HealthStatus::Ok);
     assert_eq!(a.pending(), None);
+    a.tick(at(101, 0));
+    assert_eq!(drain(&mut a), [band(100, HealthStatus::Down)]);
+}
+
+#[test]
+fn a_jumped_clock_that_crossed_its_own_midnight_does_not_silence_later_days() {
+    let mut a = DailyAggregator::new();
+    a.tick(at(20_000, 0));
+    a.tick(at(20_365, 0));
+    a.tick(at(20_366, 0));
+    drain(&mut a);
+    let mut got = Vec::new();
+    for day in 20_001..20_300 {
+        a.observe(at(day, 0), HealthStatus::Down);
+        got.extend(drain(&mut a));
+    }
+    let want: Vec<DailyBand> = (20_001..20_299)
+        .map(|d| band(d, HealthStatus::Down))
+        .collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_backwards_clock_step_releases_nothing_on_the_same_day() {
+    for first_release in [false, true] {
+        let mut a = DailyAggregator::new();
+        if first_release {
+            a.tick(at(19_980, 0));
+            a.tick(at(19_981, 0));
+            a.tick(at(20_000, 0));
+            drain(&mut a);
+        }
+        a.observe(at(20_000, 0), HealthStatus::Down);
+        a.tick(at(19_990, 0));
+        a.tick(at(20_000, 1));
+        assert_eq!(a.pending(), None, "{first_release}");
+        a.tick(at(20_001, 0));
+        assert_eq!(drain(&mut a), [band(20_000, HealthStatus::Down)]);
+    }
+}
+
+#[test]
+fn no_day_is_released_twice() {
+    let mut a = DailyAggregator::new();
+    a.observe(at(100, 0), HealthStatus::Ok);
+    // Two days ahead, over its own midnight, then corrected.
+    a.observe(at(102, 0), HealthStatus::Ok);
+    a.observe(at(103, 0), HealthStatus::Ok);
+    assert_eq!(drain(&mut a), [band(102, HealthStatus::Ok)]);
+    a.observe(at(100, 1), HealthStatus::Ok);
     a.observe(at(101, 0), HealthStatus::Ok);
-    a.tick(at(102, 0));
-    // What was seen while the clock was wrong is kept, not dropped.
-    assert_eq!(a.pending(), Some(band(101, HealthStatus::Down)));
-    a.confirm();
-    a.observe(at(102, 1), HealthStatus::Ok);
-    a.tick(at(103, 0));
-    assert_eq!(a.pending(), Some(band(102, HealthStatus::Ok)));
+    a.observe(at(102, 1), HealthStatus::Down);
+    assert_eq!(
+        drain(&mut a),
+        [band(100, HealthStatus::Ok), band(101, HealthStatus::Ok)]
+    );
+    // Day 102 has a band already: its value moves on instead.
+    a.tick(at(103, 1));
+    assert_eq!(a.pending(), None);
+    a.tick(at(104, 0));
+    assert_eq!(drain(&mut a), [band(103, HealthStatus::Down)]);
 }
 
 #[test]
