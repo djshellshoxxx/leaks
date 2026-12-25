@@ -43,9 +43,16 @@ pub trait ActionSink {
     fn release(&mut self, action: Action) -> Result<(), SinkError>;
 }
 
-/// The push did not arrive.
+/// Why a push did not arrive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct PushError;
+pub enum PushError {
+    /// It may arrive later: no connection, or the collector is busy
+    /// ([`crate::Reject::RateLimited`], [`crate::Reject::Capacity`]).
+    Unreachable,
+    /// The collector refuses this content (any other [`crate::Reject`]), so
+    /// sending it again cannot succeed.
+    Rejected,
+}
 
 /// The path to the collector: mTLS over the monitoring interface (flow F4).
 /// Not implemented in this crate.
@@ -53,12 +60,13 @@ pub trait Transport {
     /// Send an event batch.
     ///
     /// # Errors
-    /// [`PushError`]; the records are kept.
+    /// [`PushError`]; unreachable keeps the records, rejected narrows the batch
+    /// until the refused record is found and discarded.
     fn push(&mut self, body: &[u8]) -> Result<(), PushError>;
     /// Send the band of an ended day. The specs fix no wire form for it.
     ///
     /// # Errors
-    /// [`PushError`]; the band is kept.
+    /// [`PushError`]; unreachable keeps the band, rejected discards it.
     fn push_daily_band(&mut self, band: DailyBand) -> Result<(), PushError>;
 }
 
@@ -82,7 +90,8 @@ pub struct TickReport {
     pub unenforced: usize,
     /// A push failed.
     pub push_failed: bool,
-    /// Unsent records discarded because the queue was full.
+    /// Unsent records discarded: the queue was full, or the collector refused
+    /// the record.
     pub dropped: u64,
 }
 
@@ -97,6 +106,8 @@ pub struct Agent<C, J> {
     policy: FailClosed,
     daily: DailyAggregator,
     queue: VecDeque<HealthRecord>,
+    /// Records in the next batch: halved while the collector rejects it.
+    batch: usize,
 }
 
 impl<C, J> std::fmt::Debug for Agent<C, J> {
@@ -151,6 +162,7 @@ impl<C: Clock, J: Jitter> Agent<C, J> {
             policy: FailClosed::default(),
             daily: DailyAggregator::new(),
             queue: VecDeque::new(),
+            batch: MAX_BATCH,
         })
     }
 
@@ -196,7 +208,7 @@ impl<C: Clock, J: Jitter> Agent<C, J> {
             }
         }
         report.unenforced = self.policy.enforce(sink);
-        report.push_failed = !self.flush(transport);
+        report.push_failed = !self.flush(transport, &mut report.dropped);
         report
     }
 
@@ -217,26 +229,39 @@ impl<C: Clock, J: Jitter> Agent<C, J> {
     }
 
     /// One batch per tick, well inside the collector's rate limit.
-    fn flush(&mut self, transport: &mut dyn Transport) -> bool {
+    fn flush(&mut self, transport: &mut dyn Transport, dropped: &mut u64) -> bool {
         let mut ok = true;
-        let n = self.queue.len().min(MAX_BATCH);
+        let n = self.queue.len().min(self.batch);
         if n > 0 {
             let batch: Vec<HealthRecord> = self.queue.iter().take(n).copied().collect();
-            if transport.push(&encode_batch(&batch)).is_ok() {
-                self.queue.drain(..n);
-            } else {
-                ok = false;
+            match transport.push(&encode_batch(&batch)) {
+                Ok(()) => {
+                    self.queue.drain(..n);
+                    self.batch = MAX_BATCH;
+                }
+                Err(e) => {
+                    ok = false;
+                    // A refused record at the head would block all after it.
+                    if e == PushError::Rejected {
+                        if n == 1 {
+                            self.queue.pop_front();
+                            *dropped = dropped.saturating_add(1);
+                        } else {
+                            self.batch = n / 2;
+                        }
+                    }
+                }
             }
         }
         // The monitor has no source-influenced state.
         if self.host != HostRole::Monitor
             && let Some(band) = self.daily.pending()
         {
-            if transport.push_daily_band(band).is_ok() {
+            let sent = transport.push_daily_band(band);
+            if sent != Err(PushError::Unreachable) {
                 self.daily.confirm();
-            } else {
-                ok = false;
             }
+            ok &= sent.is_ok();
         }
         ok
     }

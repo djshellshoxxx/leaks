@@ -23,7 +23,8 @@ pub enum Action {
     StopCryptoService,
     /// Trust-path units may not start (F17).
     RefuseTrustPathStart,
-    /// Close intake for the channel without member keys (F5).
+    /// Close intake for each channel whose keys the finding touches (F5). A
+    /// result names no channel: the sink closes all it cannot rule out.
     CloseChannelIntake,
     /// Power the intake host off (PHYS-007).
     PowerOff,
@@ -38,7 +39,10 @@ fn actions(check: CheckId, host: HostRole, o: Outcome) -> &'static [Action] {
     match (host, check) {
         (
             HostRole::Intake,
-            C::TorConfigHash
+            // "Intake shows unreachable" (32 §5.2): an unanswered control
+            // socket does not mean the onion is down.
+            C::TorDaemon
+            | C::TorConfigHash
             | C::NetEgress
             | C::NetListeners
             | C::SecretPlacement
@@ -51,9 +55,10 @@ fn actions(check: CheckId, host: HostRole, o: Outcome) -> &'static [Action] {
         ) => &[A::StopSourceWeb],
         (HostRole::Intake, C::CryptoSelftest) => &[A::StopSourceWeb, A::StopCryptoService],
         (HostRole::Intake, C::SecurityFloor) => &[A::StopSourceWeb, A::RefuseTrustPathStart],
-        (HostRole::Intake, C::ClockOffset | C::ClockIndependentFloor | C::KdSnapshotAge) => {
-            &[A::RefuseNewEnvelopes]
-        }
+        (
+            HostRole::Intake,
+            C::ClockOffset | C::ClockIndependentFloor | C::KdSnapshotAge | C::KeyAvailability,
+        ) => &[A::RefuseNewEnvelopes],
         (HostRole::Intake, C::DiskFree | C::QueueCapacity | C::IntakeChaff) => {
             &[A::RefuseNewSubmissions]
         }
@@ -61,7 +66,7 @@ fn actions(check: CheckId, host: HostRole, o: Outcome) -> &'static [Action] {
         (HostRole::Intake, C::Intrusion) if o.code() == Code::Alarm => &[A::PowerOff],
         (HostRole::Core, C::CryptoSelftest) => &[A::StopCryptoService],
         (HostRole::Core, C::SecurityFloor) => &[A::RefuseTrustPathStart],
-        (HostRole::Core, C::EpochRunway) => &[A::CloseChannelIntake],
+        (HostRole::Core, C::EpochRunway | C::KeyAvailability) => &[A::CloseChannelIntake],
         _ => &[],
     }
 }
@@ -158,8 +163,6 @@ pub enum Route {
     DailyDigest,
     /// CHANNEL_OWNER and OVERSIGHT.
     ChannelOwnerAndOversight,
-    /// OVERSIGHT.
-    Oversight,
 }
 
 /// An alert: nothing but closed values (ADR-017).
@@ -202,8 +205,9 @@ pub fn alert(check: CheckId, host: HostRole, o: Outcome) -> Option<Alert> {
     let route = match check {
         // "Could not run" is an operational fault, not a governance finding.
         _ if o == Outcome::UNAVAILABLE && !privacy_critical => Route::SysAdmin,
-        C::EpochRunway => Route::ChannelOwnerAndOversight,
-        C::HolderLoss | C::OperatorStatement | C::Custody => Route::Oversight,
+        C::EpochRunway | C::HolderLoss | C::OperatorStatement | C::Custody => {
+            Route::ChannelOwnerAndOversight
+        }
         _ if o.status() == Status::Warn => Route::DailyDigest,
         _ if privacy_critical => Route::SecurityAndSysAdminNow,
         _ => Route::SysAdmin,

@@ -299,7 +299,8 @@ impl Collector {
         Self::default()
     }
 
-    /// Take one request and return the alerts to send (32 §6).
+    /// Take one request and return the alerts to send (32 §6), each distinct
+    /// alert once. Repeats across requests are for the delivery layer.
     ///
     /// # Errors
     /// [`Reject`]; nothing of a refused body is kept.
@@ -317,7 +318,11 @@ impl Collector {
         let today = now.day();
         let mut alerts = Vec::new();
         for r in records {
-            alerts.extend(alert(r.check(), r.host(), r.outcome()));
+            if let Some(a) = alert(r.check(), r.host(), r.outcome())
+                && !alerts.contains(&a)
+            {
+                alerts.push(a);
+            }
             self.latest.insert((from.agent, r.check()), (today, r));
         }
         Ok(alerts)

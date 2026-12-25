@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `net.listeners`: IP listeners from `/proc/<pid>/net` against the inventory
-//! (ARCH-033). It sees the agent's network namespace only, and neither Unix
-//! sockets nor the owning process.
+//! (ARCH-033). It sees the agent's network namespace only: TCP, UDP, UDP-Lite
+//! and raw IP sockets. Not SCTP, packet, ping or Unix sockets, and not the
+//! owning process.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -20,6 +21,8 @@ const MAX_TABLE: u64 = 4 * 1024 * 1024;
 pub enum Proto {
     Tcp,
     Udp,
+    UdpLite,
+    Raw,
 }
 
 /// A bound socket that accepts traffic. It never leaves the host.
@@ -29,7 +32,7 @@ pub struct Listener {
     pub proto: Proto,
     /// Local address.
     pub addr: IpAddr,
-    /// Local port.
+    /// Local port; for a raw socket, its IP protocol number.
     pub port: u16,
 }
 
@@ -62,12 +65,17 @@ impl Listeners {
     #[must_use]
     pub fn observe(&self) -> Option<Vec<Listener>> {
         let mut out = Vec::new();
-        // The v6 tables are absent when the kernel has no IPv6.
+        // The v6 tables are absent when the kernel has no IPv6, the UDP-Lite
+        // ones when it has no UDP-Lite.
         for (name, proto, optional) in [
             ("tcp", Proto::Tcp, false),
             ("udp", Proto::Udp, false),
+            ("raw", Proto::Raw, false),
             ("tcp6", Proto::Tcp, true),
             ("udp6", Proto::Udp, true),
+            ("raw6", Proto::Raw, true),
+            ("udplite", Proto::UdpLite, true),
+            ("udplite6", Proto::UdpLite, true),
         ] {
             let path = format!("{}/{name}", self.dir);
             match read_checked(&path, &self.policy) {
@@ -80,7 +88,8 @@ impl Listeners {
     }
 }
 
-/// One `/proc/net` table. TCP listens in state 0A; an unconnected UDP socket is 07.
+/// One `/proc/net` table. TCP listens in state 0A; an unconnected datagram or
+/// raw socket is 07.
 fn parse(table: &str, proto: Proto, out: &mut Vec<Listener>) -> Option<()> {
     let mut lines = table.lines();
     if !lines.next()?.trim_start().starts_with("sl ") {
@@ -88,7 +97,7 @@ fn parse(table: &str, proto: Proto, out: &mut Vec<Listener>) -> Option<()> {
     }
     let wanted = match proto {
         Proto::Tcp => "0A",
-        Proto::Udp => "07",
+        Proto::Udp | Proto::UdpLite | Proto::Raw => "07",
     };
     for line in lines {
         let mut fields = line.split_ascii_whitespace();

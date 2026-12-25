@@ -25,6 +25,8 @@ pub struct DailyBand {
 #[derive(Default)]
 pub struct DailyAggregator {
     open: Option<(DayStamp, Option<HealthStatus>)>,
+    /// The newest day released so far.
+    released: Option<DayStamp>,
     ended: VecDeque<DailyBand>,
 }
 
@@ -35,8 +37,8 @@ impl DailyAggregator {
         Self::default()
     }
 
-    /// Close the open day if `now` is past it. A clock that moves backwards
-    /// never reopens a day.
+    /// Close the open day if `now` is past it. A released day is never
+    /// reopened. A clock jumping forward releases the open day early.
     pub fn tick(&mut self, now: UtcMillis) {
         let today = now.day();
         match self.open {
@@ -48,7 +50,17 @@ impl DailyAggregator {
                     self.ended.pop_front();
                 }
                 self.ended.push_back(DailyBand { day, band });
+                self.released = Some(day);
                 self.open = Some((today, None));
+            }
+            // The open day is further ahead than a clock step over midnight
+            // explains: the clock had jumped and was corrected. Waiting for real
+            // time to catch up would silence every day until then.
+            Some((day, worst))
+                if day.days() > today.days().saturating_add(1)
+                    && self.released.is_none_or(|r| today > r) =>
+            {
+                self.open = Some((today, worst));
             }
             Some(_) => {}
         }

@@ -288,3 +288,22 @@ fn a_check_that_could_not_run_reaches_the_administrator() {
     let a = alert(CheckId::NetEgress, HostRole::Core, Outcome::UNAVAILABLE).unwrap();
     assert_eq!(a.route, Route::SecurityAndSysAdminNow);
 }
+
+#[test]
+fn a_repeated_finding_in_one_batch_raises_one_alert() {
+    let mut c = Collector::new();
+    let id = ident(HostRole::Intake, 1);
+    let fail = EXAMPLE
+        .replace("WARN", "FAIL")
+        .replace("BAND_10_20", "BAND_LT_10")
+        .replace("10-20", "0-10");
+    let mut records = vec![EXAMPLE; MAX_BATCH - 2];
+    records.push(&fail);
+    records.push(&fail);
+    let alerts = c.accept(id, &batch(&records), NOW).unwrap();
+    // One per distinct finding: the WARN and the FAIL.
+    let codes: Vec<Code> = alerts.iter().map(|a| a.code).collect();
+    assert_eq!(codes, [Code::BandUnder20, Code::BandUnder10]);
+    // The next request reports it again.
+    assert_eq!(c.accept(id, &batch(&[&fail]), NOW).unwrap().len(), 1);
+}

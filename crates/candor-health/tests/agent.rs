@@ -77,18 +77,28 @@ struct Net {
     sent: Vec<HealthRecord>,
     bands: Vec<DailyBand>,
     down: bool,
+    /// Refuse, for good, a batch with a record of this check.
+    rejects: Option<CheckId>,
+    rejects_bands: bool,
 }
 impl Transport for Net {
     fn push(&mut self, body: &[u8]) -> Result<(), PushError> {
         if self.down {
-            return Err(PushError);
+            return Err(PushError::Unreachable);
         }
-        self.sent.extend(decode_batch(body).map_err(|_| PushError)?);
+        let records = decode_batch(body).map_err(|_| PushError::Rejected)?;
+        if records.iter().any(|r| Some(r.check()) == self.rejects) {
+            return Err(PushError::Rejected);
+        }
+        self.sent.extend(records);
         Ok(())
     }
     fn push_daily_band(&mut self, b: DailyBand) -> Result<(), PushError> {
         if self.down {
-            return Err(PushError);
+            return Err(PushError::Unreachable);
+        }
+        if self.rejects_bands {
+            return Err(PushError::Rejected);
         }
         self.bands.push(b);
         Ok(())
@@ -338,6 +348,38 @@ fn unsent_records_are_retried_and_failures_are_kept_over_ok_records() {
 }
 
 #[test]
+fn a_record_the_collector_refuses_does_not_block_the_others() {
+    let mut r = rig(HostRole::Intake);
+    r.net.rejects = Some(CheckId::NetEgress);
+    let first = r.tick();
+    assert!(first.push_failed);
+    let mut dropped = first.dropped;
+    let mut last = first;
+    for _ in 0..30 {
+        last = r.tick();
+        dropped += last.dropped;
+    }
+    assert_eq!(dropped, 1);
+    assert!(!last.push_failed);
+    let mut sent: Vec<CheckId> = r.net.sent.iter().map(HealthRecord::check).collect();
+    sent.sort();
+    let mut want: Vec<CheckId> = r.out.borrow().keys().copied().collect();
+    want.retain(|c| !matches!(c, CheckId::NetEgress | CheckId::QueueCapacity));
+    assert_eq!(sent, want);
+}
+
+#[test]
+fn a_refused_daily_band_is_not_sent_forever() {
+    let mut r = rig(HostRole::Intake);
+    r.tick();
+    r.net.rejects_bands = true;
+    assert!(r.next_day().push_failed);
+    r.net.rejects_bands = false;
+    assert!(!r.tick().push_failed);
+    assert!(r.net.bands.is_empty());
+}
+
+#[test]
 fn an_outcome_that_does_not_belong_to_the_check_counts_as_unavailable() {
     let mut r = rig(HostRole::Intake);
     r.set(
@@ -416,6 +458,17 @@ fn an_idle_and_a_busy_intake_push_identical_records() {
         busy.agent.observe_load(HealthStatus::Down);
     }
     assert_eq!(idle.net.sent, busy.net.sent);
+}
+
+#[test]
+fn the_monitor_sends_no_daily_band() {
+    // It has no source-influenced state (BE-073).
+    let mut r = rig(HostRole::Monitor);
+    r.tick();
+    r.agent.observe_load(HealthStatus::Down);
+    r.next_day();
+    r.next_day();
+    assert!(r.net.bands.is_empty());
 }
 
 #[test]

@@ -83,3 +83,34 @@ fn debug_output_does_not_show_the_open_day() {
     busy.observe(at(10, 0), HealthStatus::Down);
     assert_eq!(format!("{quiet:?}"), format!("{busy:?}"));
 }
+
+#[test]
+fn a_corrected_forward_clock_jump_does_not_silence_later_days() {
+    let mut a = DailyAggregator::new();
+    a.observe(at(100, 0), HealthStatus::Ok);
+    // The clock jumps ahead: the open day is released early (a known limit).
+    a.tick(at(900, 0));
+    assert_eq!(a.pending(), Some(band(100, HealthStatus::Ok)));
+    a.confirm();
+    a.observe(at(900, 1), HealthStatus::Down);
+    // Corrected. Day 100 is released already, so it is not reopened.
+    a.observe(at(100, 5), HealthStatus::Ok);
+    assert_eq!(a.pending(), None);
+    a.observe(at(101, 0), HealthStatus::Ok);
+    a.tick(at(102, 0));
+    // What was seen while the clock was wrong is kept, not dropped.
+    assert_eq!(a.pending(), Some(band(101, HealthStatus::Down)));
+    a.confirm();
+    a.observe(at(102, 1), HealthStatus::Ok);
+    a.tick(at(103, 0));
+    assert_eq!(a.pending(), Some(band(102, HealthStatus::Ok)));
+}
+
+#[test]
+fn a_small_step_back_over_midnight_does_not_release_a_day_early() {
+    let mut a = DailyAggregator::new();
+    a.observe(at(101, 1), HealthStatus::Down);
+    a.observe(at(100, MS_PER_DAY - 1), HealthStatus::Ok);
+    a.observe(at(101, 2), HealthStatus::Ok);
+    assert_eq!(a.pending(), None);
+}

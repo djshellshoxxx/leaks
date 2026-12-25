@@ -108,6 +108,7 @@ fn net_fixture(tcp: &str, udp: &str) -> tempfile::TempDir {
     let d = dir();
     write(&d.path().join("tcp"), tcp.as_bytes(), 0o644);
     write(&d.path().join("udp"), udp.as_bytes(), 0o644);
+    write(&d.path().join("raw"), TCP_HEAD.as_bytes(), 0o644);
     d
 }
 
@@ -162,9 +163,51 @@ fn unreadable_or_unparsable_socket_tables_are_not_a_pass() {
         let d = net_fixture(&bad, TCP_HEAD);
         assert_eq!(listeners(&d, Vec::new()), Outcome::UNAVAILABLE, "{bad}");
     }
-    let d = dir();
-    write(&d.path().join("tcp"), TCP_HEAD.as_bytes(), 0o644);
-    assert_eq!(listeners(&d, Vec::new()), Outcome::UNAVAILABLE);
+    for required in ["tcp", "udp", "raw"] {
+        let d = net_fixture(TCP_HEAD, TCP_HEAD);
+        assert_eq!(listeners(&d, Vec::new()), Outcome::OK);
+        fs::remove_file(d.path().join(required)).unwrap();
+        assert_eq!(
+            listeners(&d, Vec::new()),
+            Outcome::UNAVAILABLE,
+            "{required}"
+        );
+    }
+}
+
+#[test]
+fn every_socket_table_is_read() {
+    let v4 = "00000000";
+    let v6 = "00000000000000000000000000000000";
+    for (name, addr, state, proto) in [
+        ("tcp", v4, "0A", Proto::Tcp),
+        ("tcp6", v6, "0A", Proto::Tcp),
+        ("udp", v4, "07", Proto::Udp),
+        ("udp6", v6, "07", Proto::Udp),
+        ("udplite", v4, "07", Proto::UdpLite),
+        ("udplite6", v6, "07", Proto::UdpLite),
+        ("raw", v4, "07", Proto::Raw),
+        ("raw6", v6, "07", Proto::Raw),
+    ] {
+        let d = net_fixture(TCP_HEAD, TCP_HEAD);
+        let table = format!("{TCP_HEAD}{}", tcp_line(&format!("{addr}:0088"), state));
+        write(&d.path().join(name), table.as_bytes(), 0o644);
+        assert_eq!(
+            listeners(&d, Vec::new()).code(),
+            Code::UnexpectedListener,
+            "{name}"
+        );
+        let entry = Listener {
+            proto,
+            addr: if addr.len() == 8 {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            },
+            port: 136,
+        };
+        assert_eq!(listeners(&d, vec![entry]), Outcome::OK, "{name}");
+    }
 }
 
 #[test]
@@ -222,6 +265,9 @@ fn secret_owner_and_mode_must_match_the_manifest() {
     let mut other = entry(&p, 0o600);
     other.uid = md.uid().wrapping_add(1);
     assert_eq!(check(vec![other]).code(), Code::PermissionMismatch);
+    let mut group = entry(&p, 0o600);
+    group.gid = md.gid().wrapping_add(1);
+    assert_eq!(check(vec![group]).code(), Code::PermissionMismatch);
     fs::set_permissions(&p, fs::Permissions::from_mode(0o4600)).unwrap();
     assert_eq!(
         check(vec![entry(&p, 0o600)]).code(),
