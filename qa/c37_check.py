@@ -50,7 +50,8 @@ ONION = re.compile(r"[a-z2-7]{56}\.onion")
 ONION_URL = re.compile(r"http://([a-z2-7]{56}\.onion)/[A-Za-z0-9._/-]*")
 # The look-behind gives one start per run of name characters, so matching stays linear.
 ONION_MENTION = re.compile(r"(?i)(?<![a-z0-9._-])[a-z0-9._-]*[a-z0-9_-]\.onion(?![a-z0-9-])")
-# A whole address however elements split it: searched in text with no break added for any tag.
+# A whole address however white space or elements split it: a page's text is also searched with
+# no break added for any tag.
 # No look-around, because the neighbouring words are joined to it there.
 SPLIT_ONION = re.compile(r"(?i)[a-z2-7]{56}\s*\.\s*o\s*n\s*i\s*o\s*n")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -249,7 +250,11 @@ class Page:
 
 
 def check_page(text, template):
-    """(violations, onion-location value or None, visible text, texts with no element breaks)."""
+    """(violations, onion-location value or None, views).
+
+    views is (spaced, joined). Spaced: the file as written and the text as laid out. Joined: the
+    text with no element breaks, without and with alt text, where neighbouring words run together.
+    """
     page = Page(text)
     errors = page.errors
     # Only HTML's own white space collapses; a no-break or wide space stays and fails the match.
@@ -266,7 +271,8 @@ def check_page(text, template):
         errors.append("no onion-location meta")
     elif not template and not ONION_URL.fullmatch(where):
         errors.append("onion-location is not an http v3 onion URL")
-    return errors, where, "".join(page.visible), ("".join(page.unbroken), "".join(page.with_alt))
+    views = ((text, "".join(page.visible)), ("".join(page.unbroken), "".join(page.with_alt)))
+    return errors, where, views
 
 
 def css_ok(text):
@@ -332,7 +338,14 @@ def statement_addresses(text):
     return set(active), set(active + standby)
 
 
-def check_addresses(site, files, pages):
+def onion_mentions(spaced, joined):
+    """Every onion name in the views of a file, in lower case."""
+    found = {m.lower() for view in spaced for m in ONION_MENTION.findall(view)}
+    return found | {re.sub(r"\s", "", m).lower() for view in spaced + joined
+                    for m in SPLIT_ONION.findall(view)}
+
+
+def check_addresses(site, files, texts):
     """Published mode: one onion-location, and no address the statement does not list."""
     if STATEMENT not in files:
         return []  # reported as missing
@@ -341,15 +354,15 @@ def check_addresses(site, files, pages):
         return [f"{STATEMENT}: not a candor-onion-address/v1 statement with active addresses"]
     active, known = listed
     errors, locations = [], set()
-    for rel, (text, where, visible, unbroken) in pages.items():
+    for rel, (where, views) in texts.items():
         match = ONION_URL.fullmatch(where or "")
         if match:
             locations.add(match[1])
             if match[1] not in active:
                 errors.append(f"{rel}: onion-location is not an active address in the statement")
-        shown = {m.lower() for source in (text, visible) for m in ONION_MENTION.findall(source)}
-        shown |= {re.sub(r"\s", "", m).lower() for source in unbroken for m in SPLIT_ONION.findall(source)}
-        errors += [f"{rel}: '{a[:80]}' is not in the address statement" for a in sorted(shown - known)]
+        if rel != STATEMENT:  # it also lists revoked addresses
+            errors += [f"{rel}: '{a[:80]}' is not in the address statement"
+                       for a in sorted(onion_mentions(*views) - known)]
     if len(locations) > 1:
         errors.append("onion-location differs between pages")
     return errors
@@ -360,7 +373,7 @@ def check(site, template=False):
     files = walk(site)
     if "index.html" not in files:
         raise CannotCheck(f"{site}: no index.html")
-    errors, pages = [], {}
+    errors, texts = [], {}  # texts: path -> (onion-location or None, views)
     for rel in files:
         suffix = pathlib.PurePosixPath(rel).suffix
         if suffix == ".png" or rel == SIGNATURE:
@@ -381,21 +394,22 @@ def check(site, template=False):
             errors.append(f"{rel}: control character (not a plain text file)")
         if any(unicodedata.category(c) == "Cf" for c in text):
             errors.append(f"{rel}: invisible or direction-changing character")
-        visible = ""
+        where, views = None, ((text,), ())
         if suffix == ".html":
-            found, where, visible, unbroken = check_page(text, template)
+            found, where, views = check_page(text, template)
             errors += [f"{rel}: {e}" for e in found]
-            pages[rel] = (text, where, visible, unbroken)
+        texts[rel] = (where, views)
         if suffix == ".css" and not css_ok(text):
             errors.append(f"{rel}: stylesheet has a property, value or rule that is not allowed "
                           "(it could hide or move the warning, or load something)")
-        if template and (ONION.search(text) or EMAIL.search(text)):
+        every = views[0] + views[1]
+        if template and (onion_mentions(*views) or any(EMAIL.search(v) for v in every)):
             errors.append(f"{rel}: a template must not contain an onion or e-mail address")
-        if not template and (PLACEHOLDER.search(text) or PLACEHOLDER.search(visible)):
+        if not template and any(PLACEHOLDER.search(v) for v in every):
             errors.append(f"{rel}: placeholder left")
     if not template:
         errors += [f"{f}: missing" for f in PUBLISH_FILES if f not in files]
-        errors += check_addresses(site, files, pages)
+        errors += check_addresses(site, files, texts)
     return sorted(set(errors))
 
 
